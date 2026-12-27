@@ -12,6 +12,7 @@ import { MenuButton } from "../components/MenuButton";
 import PopOver from "../components/PopOver";
 import { ConfigSection } from "./ConfigSection";
 import { IPanel, TabContainer } from "./TabContainer";
+import { BackendAccess } from './BackendAccess';
 
 export const ConfigItem = styled.div(
     {
@@ -54,10 +55,10 @@ export function ConfigPanel() {
     const theme = useTheme();
 
     const panel: IPanel[] = useMemo(() => {
-        return sectionSettings.map((sectionSetting, index) => ({
+        return [...sectionSettings.map((sectionSetting, index) => ({
             label: sectionSetting.title,
             content: <ConfigSection settings={sectionSetting.settings} />,
-        }));
+        })), { label: '题库访问', content: <BackendAccess /> }];
     }, [sectionSettings]);
 
     const [isDragging, setIsDragging] = useState(false);

@@ -1,0 +1,105 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
+const compile=file=>ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+const policy={};vm.runInNewContext(compile('src/api/backend-policy.ts'),{exports:policy,URL,Error,crypto:require('node:crypto').webcrypto});
+const token='wh_'+'A'.repeat(43),api='https://bank.example.test/api';
+test('local build targets the managed staging API without reading or embedding a development credential',()=>{
+ const script=fs.readFileSync(path.join(__dirname,'Build-Local.ps1'),'utf8');
+ assert.match(script,/WELEARN_API_SERVER = 'http:\/\/127\.0\.0\.1:18766\/api'/);
+ assert.match(script,/WELEARN_DEV_TOKEN = ''/);
+ assert.doesNotMatch(script,/Get-Content|\.local-data|18765/);
+});
+test('build metadata replaces legacy backend addresses without modifying source metadata',()=>{
+ const metadata=JSON.parse(fs.readFileSync(path.join(__dirname,'../metadata.json'),'utf8'));
+ const before=JSON.stringify(metadata),exports={};
+ vm.runInNewContext(compile('build/backend.ts'),{exports,__dirname:path.join(__dirname,'../build'),URL,process:{env:{WELEARN_API_SERVER:'http://127.0.0.1:18766/api'}},require:id=>{
+  if(id==='dotenv')return {default:{config(){}}};
+  if(id==='node:path')return path;
+  if(id==='node:fs')return fs;
+  if(id==='node:crypto')return require(id);
+  if(id==='../metadata.json')return {default:metadata};
+  throw Error('Unexpected build import '+id);
+ }});
+ const plugin=exports.backendMetadataPlugin();
+ assert.equal(plugin.transform(before,path.join(__dirname,'../other/metadata.json')),null);
+ const configured=JSON.parse(plugin.transform(before,path.resolve(__dirname,'../metadata.json')));
+ assert.equal(configured.apiServer,'http://127.0.0.1:18766/api');
+ for(const project of Object.values(configured.projects))assert.deepEqual(project.connect,['127.0.0.1']);
+ assert.equal(JSON.stringify(metadata),before);
+ assert.match(JSON.parse(exports.backendDefines['process.env.WELEARN_BUILD_ID']),/^[a-f0-9]{64}$/);
+ assert.match(fs.readFileSync(path.join(__dirname,'../build/vite.userscript.ts'),'utf8'),/connect: \[apiHostname\]/);
+});
+test('extension manifest permissions follow only the configured backend plus course matches',()=>{
+ const os=require('node:os'),{spawnSync}=require('node:child_process');
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'review-manifest-'));
+ try{
+  const run=spawnSync(process.execPath,['--max-old-space-size=512',path.join(__dirname,'manifest.cjs')],{cwd:path.join(__dirname,'..'),env:{...process.env,WELEARN_API_SERVER:'http://127.0.0.1:18766/api',WELEARN_DEV_TOKEN:'',COMPILE_PLATFORM:'welearn',WELEARN_OUT_DIR:directory},encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  const manifest=JSON.parse(fs.readFileSync(path.join(directory,'manifest.json'),'utf8'));
+  const metadata=JSON.parse(fs.readFileSync(path.join(__dirname,'../metadata.json'),'utf8'));
+  assert.deepEqual(manifest.host_permissions,['http://127.0.0.1:18766/*',...metadata.projects.welearn.matches]);
+  assert.equal(manifest.content_security_policy.extension_pages,"default-src 'self'; script-src 'self'; connect-src http://127.0.0.1:18766;");
+  for(const file of ['icon.png','backend-options.html','backend-options.js','backend-options.css'])assert.ok(fs.existsSync(path.join(directory,file)));
+ }finally{fs.rmSync(directory,{recursive:true,force:true});}
+});
+test('credentials are scoped to secure relative project requests and exact backend path',()=>{
+ assert.equal(policy.credentialHeaders('/query/',token,api).Authorization,'Bearer '+token);
+ for(const route of ['https://elsewhere.test/','//elsewhere.test/','/\\evil'])assert.equal(policy.credentialHeaders(route,token,api).Authorization,undefined);
+ assert.throws(()=>policy.credentialHeaders('/query/',token,'http://remote.test/api'),/HTTPS/);
+ assert.throws(()=>policy.credentialHeaders('/query/','arbitrary',api),/格式/);
+ assert.ok(policy.isBackendRequest(api+'/welearn/query/',api,'welearn'));
+ for(const url of [api+'.evil/welearn/query/','https://bank.example.test.evil/api/welearn/query/',api+'/welearn/../../admin/',api+'/other/query/'])assert.equal(policy.isBackendRequest(url,api,'welearn'),false);
+});
+test('userscript saves secrets separately from logged settings, never returns them from status check',async()=>{
+ const values={},exports={};
+ vm.runInNewContext(compile('src/api/backend-credential.ts'),{exports,process:{env:{CRX:false,WELEARN_API_SERVER:api}},require:id=>id==='./backend-policy'?policy:id==='@/metadata.json'?{default:{apiServer:api}}:{getValue:async(k,d)=>values[k]??d,setValue:async(k,v)=>{values[k]=v;}}});
+ await exports.saveBackendCredential(token);assert.equal(values['backendToken:'+api],token);assert.equal(values.userSettings,undefined);
+ assert.equal(await exports.hasBackendCredential(),true);assert.equal((await exports.backendCredentialHeaders('https://elsewhere.test/')).Authorization,undefined);
+ assert.equal((await exports.backendCredentialHeaders('/query/')).Authorization,'Bearer '+token);
+ await exports.saveBackendCredential('');assert.equal(await exports.hasBackendCredential(),false);
+ const one=await exports.backendCredentialHeaders('/catalog/','POST');
+ const two=await exports.backendCredentialHeaders('/query/','POST');
+ assert.ok(one['X-WELearn-Install'] && one['X-WELearn-Install']===two['X-WELearn-Install']);
+ assert.equal((await exports.backendCredentialHeaders('/v2/answer/','POST'))['X-WELearn-Install'],undefined);
+ assert.equal((await exports.backendCredentialHeaders('/query/','GET'))['X-WELearn-Install'],undefined);
+});
+test('extension background keeps secrets out of page messages and rejects management, redirects, foreign senders',async()=>{
+ let listener;const calls=[];
+ const chrome={runtime:{id:'extension-id',getURL:p=>'chrome-extension://extension-id/'+p,onMessage:{addListener:f=>{listener=f;}},openOptionsPage:async()=>{}},storage:{local:{get:async key=>({[key]:token})}}};
+ vm.runInNewContext(compile('src/utils/polyfill/extension/background.ts'),{exports:{},chrome,URL,Headers,AbortSignal,process:{env:{WELEARN_API_SERVER:api,COMPILE_PLATFORM:'welearn'}},require:id=>id==='@/metadata.json'?{default:{apiServer:api}}:policy,fetch:async(url,init)=>{calls.push({url,init});return{ok:true,text:async()=>'{"status":true}'};}});
+ const send=(url,sender={id:'extension-id',url:'https://welearn.sflep.com/course/'})=>new Promise(resolve=>listener({type:'request',sessionSource:'content',sessionTarget:'background',payload:{url,init:{method:'POST',headers:{Authorization:'Bearer injected'},body:'{}'}}},sender,resolve));
+ const r=await send(api+'/welearn/query/');assert.equal(calls[0].init.headers.get('Authorization'),'Bearer '+token);assert.equal(calls[0].init.redirect,'error');assert.ok(!JSON.stringify(r).includes(token));
+ await send('https://elsewhere.test/');assert.equal(calls[1].init.headers.get('Authorization'),null);
+ assert.equal((await send(api+'/welearn/v2/admin/overview')).payload.ok,false);assert.equal(calls.length,2);
+ assert.equal((await send(api+'/welearn/query/',{id:'foreign'})).payload.ok,false);assert.equal(calls.length,2);
+});
+test('installation quota is shared only on anonymous operations and rotates without sending a seed',async()=>{
+ const storage=new Map(),read=async k=>storage.get(k),write=async(k,v)=>storage.set(k,v);
+ const headers=async (route='/query/',method='POST',base=api)=>policy.quotaHeaders(route,method,base,read,write);
+ const header='X-WELearn-Install';
+ const ids=await Promise.all(['/query/','/version/','/catalog/','/collect/'].map(async route=>(await headers(route))[header]));
+ assert.equal(new Set(ids).size,1);
+ assert.match(ids[0],/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+ assert.equal((await headers())[header],ids[0]);
+ assert.notEqual((await headers('/query/','POST',api+'2'))[header],ids[0]);
+ for(const route of ['https://other.test/query/','/query/../query/','/v2/telemetry','/v2/answer/','/v2/admin/','//query/'])
+     assert.equal((await headers(route))[header],undefined);
+ assert.equal((await headers('/query/','GET'))[header],undefined);
+ assert.equal((await headers('/query/','POST','http://elsewhere.test/api'))[header],undefined);
+ storage.get('quotaV1:'+api).expires=Date.now()-1;
+ assert.notEqual((await headers())[header],ids[0]);
+ const none=await policy.quotaHeaders('/query/','POST',api,async()=>{throw Error('unavailable')},write);
+ assert.equal(none[header],undefined);
+});
+test('extension injects its own ID, ignores page headers and never includes it in signed or foreign requests',async()=>{
+ let listener;const seen=[],storage={};
+ const chrome={runtime:{id:'assist',onMessage:{addListener:f=>listener=f}},storage:{local:{get:async k=>({[k]:storage[k]}),set:async data=>Object.assign(storage,data)}}};
+ vm.runInNewContext(compile('src/utils/polyfill/extension/background.ts'),{exports:{},chrome,URL,Headers,AbortSignal,process:{env:{WELEARN_API_SERVER:api,COMPILE_PLATFORM:'welearn'}},require:id=>id==='@/metadata.json'?{default:{apiServer:api}}:policy,fetch:async(url,init)=>{seen.push(init.headers);return{ok:true,text:async()=>'{}'}}});
+ const send=url=>new Promise(done=>listener({type:'request',sessionSource:'content',sessionTarget:'background',payload:{url,init:{method:'POST',headers:{'x-welearn-install':'forged'}}}},{id:'assist'},done));
+ const response=await send(api+'/welearn/query/');
+ const id=seen[0].get('x-welearn-install');
+ assert.ok(id && id!=='forged' && !JSON.stringify(response).includes(id));
+ await send(api+'/welearn/collect/');assert.equal(seen[1].get('x-welearn-install'),id);
+ await send('https://other.test/welearn/query/');assert.ok(!seen[2].has('x-welearn-install'));
+ storage['backendToken:'+api]=token;
+ await send(api+'/welearn/query/');assert.ok(!seen[3].has('x-welearn-install'));assert.ok(seen[3].has('authorization'));
+});

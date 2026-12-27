@@ -15,7 +15,11 @@ function injectJs(source: string) {
     return scriptElement;
 }
 
-injectJs(chrome.runtime?.getURL("index.js"));
+// Only the extension content-world entry can load the page-world bundle.
+// This module is also imported by userscript/page code, where runtime is absent.
+if (process.env.CRX && typeof chrome !== 'undefined' && chrome.runtime?.id) {
+    injectJs(chrome.runtime.getURL("index.js"));
+}
 
 const EXTENSION_NAME = "eocs-helper";
 
@@ -62,7 +66,7 @@ export async function injectToContent<T = any>(
 async function fromContentToInject(messageEvent: MessageEvent<IExtensionMessage>) {
     const message = messageEvent.data;
 
-    if (!message.extensionName || message.extensionName !== EXTENSION_NAME) {
+    if (messageEvent.source !== window || !message || message.extensionName !== EXTENSION_NAME) {
         return;
     }
 

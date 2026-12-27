@@ -1,8 +1,18 @@
 node_modules
 /dist/*
+/dist-local/
+/.local-preview/
+/scripts/manifest.json
 /private/
 /src/plugins/onetap/*
 
 # /docs/*
 # !/docs/CHANGELOG.md
 stats.html
+/release/
+*.pyc
+__pycache__/
+/.env.local
+/.env.*.local
+/scripts/fixtures/
+/scripts/page-archive/
