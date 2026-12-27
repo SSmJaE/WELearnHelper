@@ -1,7 +1,6 @@
 import { store } from "@/src/store";
 import { sleep } from "@/src/utils";
 import logger from "@/src/utils/logger";
-import { WELearnAPI } from "@api/welearn";
 
 import { getAnswers, isFinished } from "./parser";
 import { hackPlaySound } from "./utils";
@@ -47,13 +46,7 @@ function notify() {
 
     logger.info({
         id: recordId,
-        content:
-            (finished
-                ? "检测到当前位于解析页面，点击本条消息右侧的上传按钮，以收录答案"
-                : "检测到当前位于测试页面，点击本条消息右侧的查询按钮，以开始查询") +
-            `<br />❗❗❗即使有多个part，也只需要点击一次，会自动按顺序${
-                finished ? "上传" : "查询"
-            }所有part的题目`,
+        content: finished ? '可以上传本页答案。' : '可以查询本页答案。',
         extra: undefined,
         action: [
             {
@@ -66,7 +59,8 @@ function notify() {
         ],
     });
 
-    if (store.userSettings.infiniteListening) {
+    // The browser extension has no userscript globals, including on upgraded profiles.
+    if (!process.env.CRX && typeof unsafeWindow !== "undefined" && store.userSettings.infiniteListening) {
         hackPlaySound();
         logger.debug("已开启无限听力");
     }
@@ -77,8 +71,4 @@ if (location.href.includes(".sflep.com/test/") || location.href.includes("wetest
     (async () => {
         await watcher();
     })();
-}
-
-if (location.href.includes(".sflep.com/student/course_info.aspx?")) {
-    WELearnAPI.upload();
 }

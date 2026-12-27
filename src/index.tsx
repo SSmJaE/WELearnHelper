@@ -1,4 +1,6 @@
 import "@src/projects/welearn/initial";
+import { initializeExercise } from '@src/projects/welearn/exercise/initial';
+import { initializeTime } from '@src/projects/welearn/time/initial';
 import "@icon-park/react/styles/index.css";
 
 import React from "react";
@@ -13,6 +15,7 @@ const EXTENSION_ID = "eocs-helper";
 const availableUrls = [
     ".sflep.com/student/course_info.aspx?", //基准页面
     "centercourseware.sflep.com", //练习答题页面，子页面
+    "https://appcourse.sflep.com/",
     ".sflep.com/test/", //考试答题页面
     "wetest.sflep.com/Test", // 新url，内容未变
 ];
@@ -55,5 +58,7 @@ function initialize() {
 
 (async function () {
     await initialUserSettings();
+    initializeExercise();
+    initializeTime();
     initialize();
 })();

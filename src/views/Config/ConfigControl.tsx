@@ -6,6 +6,7 @@ import { animated, config, useSpring } from "@react-spring/web";
 import { store, useStore } from "../../store";
 import { GenericSetting } from "../../utils/setting";
 import Switch from "../components/Switch";
+import { isAnswerPermission, saveAnswerPermission } from "../../utils/setting/answer-permissions";
 
 export function ConfigControl({
     genericSetting: { id, valueType, readonly },
@@ -25,6 +26,28 @@ export function ConfigControl({
     const value = userSettings[id as keyof typeof userSettings];
 
     const [localValue, setLocalValue] = useState(value);
+    const [saving, setSaving] = useState(false);
+    const exerciseMode = id === 'autoCourseRun' || id === 'autoSolve';
+    const switchValue = async (next: boolean) => {
+        if (exerciseMode) {
+            if (!readonly) store.setUserSettings({ [id]: next });
+            return;
+        }
+        if (!isAnswerPermission(id)) { setLocalValue(next); return; }
+        if (saving || readonly) return;
+        setSaving(true);
+        setStatusText("");
+        try {
+            await saveAnswerPermission(id, next);
+            store.userSettings[id] = next;
+            setLocalValue(next);
+            setStatusText("保存成功");
+        } catch { setStatusText("未保存，仍用原设置"); }
+        finally {
+            setSaving(false);
+            setTimeout(() => setStatusText(""), 1500);
+        }
+    };
 
     const { run: onChangeDebounced } = useDebounceFn(
         (newValue: any) => {
@@ -55,6 +78,12 @@ export function ConfigControl({
     }, [value]);
 
     useEffect(() => {
+        if (exerciseMode || isAnswerPermission(id)) return;
+        if (id === 'courseRunMaxPages') {
+            const pages = Number(localValue);
+            if (Number.isInteger(pages) && pages >= 1 && pages <= 200) onChangeDebounced(pages);
+            return;
+        }
         onChangeDebounced(localValue);
     }, [localValue]);
 
@@ -83,6 +112,7 @@ export function ConfigControl({
                 <input
                     type={"number"}
                     value={localValue as number}
+                    {...(id === 'courseRunMaxPages' ? { min: 1, max: 200 } : {})}
                     onBlur={(e) => setLocalValue(e.target.value)}
                     onChange={(e) => setLocalValue(e.target.value)}
                     style={{
@@ -98,9 +128,9 @@ export function ConfigControl({
             element = (
                 <Switch
                     height={22}
-                    checked={localValue as boolean}
-                    onChange={setLocalValue}
-                    disabled={readonly}
+                    checked={(exerciseMode ? value : localValue) as boolean}
+                    onChange={switchValue}
+                    disabled={readonly || saving}
                 />
             );
 

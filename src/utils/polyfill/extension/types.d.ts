@@ -1,4 +1,4 @@
-export type ExtensionMessageType = "request" | "getValue" | "setValue";
+export type ExtensionMessageType = "request" | "getValue" | "setValue" | "openOptions";
 
 export interface IExtensionMessage<T = any> {
     extensionName?: string;

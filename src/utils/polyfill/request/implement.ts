@@ -11,6 +11,7 @@ import {
     RequestMessagePayload,
 } from "./types";
 import logger from "../../logger";
+import { backendCredentialHeaders } from '@src/api/backend-credential';
 
 /**
  * 如果url以/开头，则自动拼接BASE_URL，比如 /query => [apiServer]/[platform]/xxx
@@ -25,10 +26,26 @@ export function getFullUrl(url: string, query: any = {}) {
 
     return queryString.stringifyUrl({
         url: url.startsWith("/")
-            ? `${metadata.apiServer}/${process.env.COMPILE_PLATFORM}${url}`
+            ? `${process.env.WELEARN_API_SERVER || metadata.apiServer}/${process.env.COMPILE_PLATFORM}${url}`
             : url,
         query: query,
     });
+}
+
+function responseError(text: string, status?: number): Error {
+    try {
+        const body = JSON.parse(text);
+        const message = body?.error?.message;
+        switch (message) {
+            case 'Authentication required': return new Error('请先在「题库访问」填写助手访问令牌。');
+            case 'Invalid or expired credential': return new Error('访问令牌无效或已过期，请在“题库访问”中更换或清除。');
+            case '今日免费 AI 补答额度已用完': return new Error('你今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。北京时间早上 8 点重置。');
+            case 'Daily AI request budget reached': return new Error('全站今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。北京时间早上 8 点重置。');
+            case 'DeepSeek is not configured': return new Error('服务端尚未启用 AI 补答。');
+        }
+        if (typeof message === 'string') return new Error(message.slice(0, 500));
+    } catch { /* Do not expose arbitrary upstream HTML or raw response bodies. */ }
+    return new Error(status ? `后端请求失败（HTTP ${status}）` : '后端请求失败');
 }
 
 /**对crx sendMessage的封装，以实现一致的fetch风格的request通用接口 */
@@ -46,8 +63,8 @@ export async function requestForExtension<T = any>(
         query: undefined,
     },
 ): Promise<CustomRequestResponse<T>> {
-    return new Promise(async (resolve, reject) => {
-        injectToContent<RequestMessagePayload>(
+    return new Promise((resolve, reject) => {
+        Promise.resolve(injectToContent<RequestMessagePayload>(
             "request",
             {
                 url: getFullUrl(url, query),
@@ -57,7 +74,7 @@ export async function requestForExtension<T = any>(
                         "Content-Type": "application/json;charset=UTF-8",
                         ...headers,
                     },
-                    body: JSON.stringify(body),
+                    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
                 },
             },
             async (extensionMessage) => {
@@ -71,10 +88,10 @@ export async function requestForExtension<T = any>(
                         json: () => new Promise<any>((resolve) => resolve(JSON.parse(text))),
                     });
                 } else {
-                    reject(extensionMessage);
+                    reject(responseError(text));
                 }
             },
-        );
+        )).catch(reject);
     });
 }
 
@@ -104,7 +121,7 @@ async function initializeXhr() {
 // })();
 
 /**对GM_xmlhttpRequest的封装，以实现一致的fetch风格的request通用接口 */
-export function requestForUserscript<T = any>(
+export async function requestForUserscript<T = any>(
     url: string,
     { method, headers={}, query, body }: CustomRequestInit & { method: CustomRequestMethod } = {
         method: "GET",
@@ -113,14 +130,14 @@ export function requestForUserscript<T = any>(
         query: undefined,
     },
 ) {
-    // promise的executor本身，可以是异步的，所以这里不用套一层Promise
-    // https://eslint.org/docs/latest/rules/no-async-promise-executor
-    // 文档说捕获不到错误，但是实测，可以捕获到
-    return new Promise<CustomRequestResponse<T>>(async (resolve, reject) => {
-        if (!hasInitializeXhr) {
-            await initializeXhr();
-            hasInitializeXhr = true;
-        }
+    if (!hasInitializeXhr) {
+        await initializeXhr();
+        hasInitializeXhr = true;
+    }
+    const authentication = await backendCredentialHeaders(url, method);
+    const supplied = Object.fromEntries(Object.entries(headers).filter(([key]) =>
+        !/^(x-welearn-install|authorization|cookie)$/i.test(key)));
+    return new Promise<CustomRequestResponse<T>>((resolve, reject) => {
 
         // throw new Error("GM_xmlhttpRequest is xxxxxxxxxx");
 
@@ -130,30 +147,32 @@ export function requestForUserscript<T = any>(
             // GM_xmlhttpRequest需要手动设置Content-Type，不然默认是text/plain，后端无法识别
             headers: {
                 "Content-Type": "application/json;charset=UTF-8",
-                ...headers,
+                ...supplied,
+                ...authentication,
             },
+            ...(Object.keys(authentication).length ? { anonymous: true, redirect: 'error' } : {}),
             data: typeof body === "object" ? JSON.stringify(body) : body,
             timeout: 5000,
             responseType: "json",
             // @ts-ignore
             onload(response: GM_xmlhttpResponse) {
                 const { status: statusCode } = response;
-                if (statusCode >= 200 && statusCode <= 300) {
+                if (statusCode >= 200 && statusCode < 300) {
                     resolve({
                         text: () =>
                             new Promise<string>((resolve) => resolve(response.responseText)),
                         json: () => new Promise((resolve) => resolve(response.response as any)),
                     });
                 } else {
-                    reject(response);
+                    reject(responseError(response.responseText, statusCode));
                 }
             },
             // @ts-ignore
-            onabort: (response: GM_xmlhttpResponse) => reject(response),
+            onabort: () => reject(new Error('后端请求已取消')),
             // @ts-ignore
-            onerror: (response: GM_xmlhttpResponse) => reject(response),
+            onerror: () => reject(new Error('无法连接后端服务')),
             // @ts-ignore
-            ontimeout: (response: GM_xmlhttpResponse) => reject(response),
+            ontimeout: () => reject(new Error('后端请求超时')),
         });
     });
 }

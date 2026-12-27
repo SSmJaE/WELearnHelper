@@ -7,6 +7,7 @@ import react from "@vitejs/plugin-react";
 import metadata from "../metadata.json";
 import { commonConfig } from "./vite.common";
 import visualizer from "rollup-plugin-visualizer";
+import { backendDefines, apiHostname, backendMetadataPlugin } from './backend';
 
 dotenv.config(); // load env vars from .env
 
@@ -17,11 +18,15 @@ const project = metadata.projects[process.env.COMPILE_PLATFORM as "welearn" | "t
 // https://vitejs.dev/config/
 export default defineConfig({
     ...commonConfig,
+    // Keep the distributed script readable on Greasy Fork.
+    build: { outDir: process.env.WELEARN_OUT_DIR || 'dist', minify: false, cssMinify: false },
     define: {
+        ...backendDefines,
         "process.env.COMPILE_PLATFORM": JSON.stringify(process.env.COMPILE_PLATFORM),
         "process.env.CRX": false,
     },
     plugins: [
+        backendMetadataPlugin(),
         react(),
         monkey({
             entry: "src/index.tsx",
@@ -31,7 +36,7 @@ export default defineConfig({
                 namespace: project.namespace,
                 match: [...project.matches],
                 description: project.description,
-                connect: [...project.connect],
+                connect: [apiHostname],
                 homepage: metadata.homepage,
                 "run-at": "document-end",
                 version: project.version,

@@ -71,7 +71,7 @@ export async function getValue<T = any>(key: string, defaultValue?: any) {
                 "getValue",
                 {
                     key: key,
-                    defaultValue: defaultValue,
+                    ...(defaultValue === undefined ? {} : { defaultValue }),
                 },
                 async (extensionMessage) => {
                     const { payload } = extensionMessage;

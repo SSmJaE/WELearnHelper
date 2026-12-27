@@ -7,6 +7,7 @@ const EXTENSION_NAME_CONTENT = "eocs-helper";
 /** 消息来自inject */
 async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>) {
     const message = messageEvent.data;
+    if (messageEvent.source !== window || !message || typeof message !== 'object') return;
 
     if (!message.extensionName || message.extensionName !== EXTENSION_NAME_CONTENT) {
         return;
@@ -26,6 +27,10 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
     let returnPayload: any = undefined;
 
     switch (message.type) {
+        case 'openOptions':
+            chrome.runtime.sendMessage({ type: 'openOptions' });
+            returnPayload = { opened: true };
+            break;
         case "request": //转发跨域请求给background
             const messageToBackground: IExtensionMessage = {
                 extensionName: message.extensionName,
@@ -50,9 +55,7 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
                             reject("[content] : messageFromBackground is undefined");
                         }
 
-                        console.log("[content] : messageFromBackground");
-                        console.log(messageFromBackground);
-                        resolve(messageFromBackground.payload);
+                        resolve(messageFromBackground?.payload);
                     },
                 );
             });
@@ -61,12 +64,12 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
         case "setValue":
             {
                 const { key, value } = payload;
+                if (typeof key !== 'string' || key.startsWith('backendToken:')) { returnPayload = null; break; }
 
                 returnPayload = await new Promise<void>((resolve) => {
                     // 只有sync api，并不是非要用sync
                     // value可以是object，但是必须是jsonable的
                     chrome.storage.sync.set({ [key]: value }, function () {
-                        console.log(`[content] : ${key} is set to ${value}`);
                         resolve();
                     });
                 });
@@ -76,6 +79,7 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
         case "getValue":
             {
                 const { key, defaultValue } = payload;
+                if (typeof key !== 'string' || key.startsWith('backendToken:')) { returnPayload = null; break; }
 
                 returnPayload = await new Promise<any>((resolve) => {
                     chrome.storage.sync.get(key, function (result) {
@@ -87,13 +91,11 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
                             temp = result[key];
                         }
 
-                        console.log(`[content] : ${key} is ${temp}`);
 
                         if (!temp) {
                             chrome.storage.sync.set({ [key]: defaultValue });
                             temp = defaultValue;
 
-                            console.log(`[content] : ${key} is set to ${defaultValue}`);
                         }
 
                         resolve(temp);

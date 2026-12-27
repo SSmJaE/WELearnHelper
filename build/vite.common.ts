@@ -3,6 +3,7 @@ import path from "node:path";
 import { BuildOptions, UserConfig } from "vite";
 
 import react from "@vitejs/plugin-react";
+import { backendDefines, backendMetadataPlugin } from './backend';
 
 dotenv.config(); // load env vars from .env
 
@@ -24,10 +25,11 @@ export const commonConfig: UserConfig = {
 export const extensionConfig: UserConfig = {
     ...commonConfig,
     define: {
+        ...backendDefines,
         "process.env.COMPILE_PLATFORM": JSON.stringify(process.env.COMPILE_PLATFORM),
         "process.env.CRX": true,
     },
-    plugins: [react()],
+    plugins: [backendMetadataPlugin(), react()],
 };
 
 export function generateBuildOptions({
@@ -38,6 +40,7 @@ export function generateBuildOptions({
     filePath: string;
 }): BuildOptions {
     return {
+        outDir: process.env.WELEARN_OUT_DIR || 'dist',
         emptyOutDir: false,
         minify: false,
         rollupOptions: {
@@ -45,7 +48,7 @@ export function generateBuildOptions({
                 [fileName]: filePath,
             },
             output: {
-                dir: "dist",
+                dir: process.env.WELEARN_OUT_DIR || 'dist',
                 entryFileNames: "[name].js",
                 format: "iife",
                 // sourcemap: "inline",

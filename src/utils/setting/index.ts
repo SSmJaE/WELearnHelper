@@ -6,6 +6,7 @@ import { IWELearnExamSettings, WELearnExamSettings } from "@src/projects/welearn
 import { IWELearnTimeSettings, WELearnTimeSettings } from "@src/projects/welearn/time/setting";
 import { store } from "@store";
 import { getValue } from "@utils/polyfill";
+import { answerPermission } from "./answer-permissions";
 import { commonSettings } from "./common";
 import logger from "../logger";
 
@@ -122,12 +123,19 @@ export async function initialUserSettings() {
 
     // TODO 是都需要检查取出的值的合法性？
     // 不能直接=，需要保证object的引用不变，因为subscribe了
-    store.setUserSettings(await getValue("userSettings", {}));
+    const saved = { ...await getValue("userSettings", {}) } as Partial<typeof store.userSettings> & { shareCourseReferences?: boolean };
+    delete saved.shareCourseReferences; // Retired in beta.4. Never use the old flag to infer an AI preference.
+    if (saved.courseRunMaxPages !== undefined) {
+        const pages = Number(saved.courseRunMaxPages);
+        if (Number.isInteger(pages) && pages >= 1 && pages <= 200) saved.courseRunMaxPages = pages;
+        else delete saved.courseRunMaxPages;
+    }
+    store.setUserSettings(saved);
+    const backendAnswers = await answerPermission('backendAnswers', store.userSettings.backendAnswers);
+    store.setUserSettings({ backendAnswers });
     logger.debug("设置已读取", { ...store.userSettings });
 
     // 设置默认值
-    if (Object.keys(store.userSettings).length === 0) {
-        store.setDefaultValues();
-        logger.debug("设置为空，已初始化", { ...store.userSettings });
-    }
+    // Also fill newly introduced defaults for existing users without replacing their values.
+    store.setDefaultValues();
 }

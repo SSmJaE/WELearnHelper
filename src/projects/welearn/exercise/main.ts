@@ -11,13 +11,17 @@ import { solveEt } from "./et/solver";
 
 import { parseManifest } from "./manifest/parser";
 import { solveManifest } from "./manifest/solver";
+import { readManifestResource } from './manifest/resource';
 import { parseWordTest } from "./wordTest/parser";
+import { vocabularyPracticeAvailable } from './wordTest/automation';
 
 import { parseDataSolution } from "./dataSolution/parser";
 import { solveDataSolution } from "./dataSolution/solver";
 
 import { parseReading } from "./reading/parser";
 import { WELearnAPI } from "@api/welearn";
+import { waitForCourseReady, fillSingleAnswer, hasRecordingTask, inspectUpload, hasAppOnlyExercise } from './automation';
+import { acquireActivity } from './activity';
 
 export async function initialCourseCatalog() {
     const catalog = await WELearnAPI.getCourseCatalog();
@@ -52,26 +56,15 @@ export async function initialCourseCatalog() {
 
 const PARSER = new DOMParser();
 
-async function queryData(answerUrl: string) {
-    const response = await fetch(answerUrl);
+async function queryData(answerUrl: string, signal?: AbortSignal) {
+    const response = await fetch(answerUrl, { signal });
+    if (!response.ok) throw new Error(`Course resource HTTP ${response.status}`);
     const text = await response.text();
 
     let htmlDom = PARSER.parseFromString(text, "text/html");
     // if (DEBUG_MODE)
     logger.debug(htmlDom);
     return htmlDom;
-}
-
-async function queryManifest(manifestUrl: string, identifier: string, courseInfo: string) {
-    const response = await fetch(manifestUrl);
-    const text = await response.text();
-
-    let selector = `resource[identifier="${identifier}"] file`;
-    let resource = PARSER.parseFromString(text, "text/html")!
-        .querySelector(selector)!
-        .getAttribute("href");
-    let answerUrl = `https://centercourseware.sflep.com/${courseInfo}/${resource}`;
-    return queryData(answerUrl);
 }
 
 export interface Answer {
@@ -82,7 +75,7 @@ export interface Answer {
     [prop: string]: any;
 }
 
-async function outputAnswers(answers: Answer[]) {
+function outputAnswers(answers: Answer[], page: string, kind?: 'ET' | 'DATA_SOLUTION' | 'MANIFEST', filled: Answer[] = []) {
     let bufferTag = "";
     for (const answer of answers) {
         if (store.userSettings.autoSolve) {
@@ -93,17 +86,18 @@ async function outputAnswers(answers: Answer[]) {
             content: {
                 order: `${String(answer.index).padStart(2, "0")}`,
                 info: {
-                    content: "标答",
+                    content: answer.answerSource === 'publisher-example' ? '参考' : '标答',
                 },
                 answerText: answer.text,
                 raw: {
                     element: answer.element,
                 },
                 solve: {
-                    couldSolve: true,
-                    hasSolved: true,
-                    solveThis: async () => {
-                        logger.debug("solve this");
+                    couldSolve: !!kind && !!answer.text?.trim() && !answer.unsupported && answer.type !== 'et-reference',
+                    hasSolved: filled.includes(answer),
+                    solveThis: async (text: string) => {
+                        if (!kind) throw new Error('该题型尚未接入单题填入');
+                        await fillSingleAnswer({ ...answer, text }, kind, page);
                     },
                 },
             },
@@ -115,11 +109,18 @@ async function outputAnswers(answers: Answer[]) {
             bufferTag = currentTag;
         }
 
-        await sleep(CONSTANT.QUERY_INTERVAL);
     }
 }
 
-export async function determineCourseType(iframeUrl: string) {
+export async function determineCourseType(iframeUrl: string, signal?: AbortSignal) {
+    const release = acquireActivity();
+    try { await determineCurrentCourseType(iframeUrl, signal); }
+    finally { release(); }
+}
+
+async function determineCurrentCourseType(iframeUrl: string, signal?: AbortSignal) {
+    await waitForCourseReady(signal);
+    if (location.href !== iframeUrl) return;
     let courseInfo = /com\/(.*?)\//.exec(iframeUrl)![1];
     courseInfo = decodeURI(courseInfo);
     logger.debug(courseInfo);
@@ -129,52 +130,62 @@ export async function determineCourseType(iframeUrl: string) {
         identifier = /#(.*)\?/.exec(iframeUrl)![1];
     } catch (error) {}
 
-    let manifestUrl = `https://centercourseware.sflep.com/${courseInfo}/resource/manifest.xml`;
     let answerUrl = `https://centercourseware.sflep.com/${courseInfo}/data${identifier}.html`;
     let dom: Document;
     let answers: Answer[] = [];
 
-    let hasAnswer = false;
+    let kind: 'ET' | 'DATA_SOLUTION' | 'MANIFEST' | undefined;
+    let filled: Answer[] = [];
+    const current = () => !signal?.aborted && location.href === iframeUrl;
 
     if (MANIFEST.includes(courseInfo)) {
         //需要查询名单
-        dom = await queryManifest(manifestUrl, identifier as string, courseInfo);
+        dom = await readManifestResource(signal);
+        if (!current()) return;
 
+        kind = 'MANIFEST';
         answers = parseManifest(dom);
         if (document.querySelector('div[id^="word"]')) parseWordTest();
 
-        if (store.userSettings.autoSolve) solveManifest(answers);
-    } else if (ET.includes(courseInfo)) {
-        dom = await queryData(answerUrl);
+        if (store.userSettings.autoSolve) {
+            const result = await solveManifest(answers, signal);
+            filled = answers.filter(a => !result.unresolved.includes(a));
+        }
+    } else if (ET.includes(courseInfo) || document.querySelector('et-blank,et-choice,et-tof,et-select,et-matching,et-sort,et-checking')) {
+        dom = await queryData(answerUrl, signal);
+        if (!current()) return;
 
+        kind = 'ET';
         answers = parseEt(dom);
-        if (store.userSettings.autoSolve) solveEt(answers);
-    } else if (DATA_SOLUTION.includes(courseInfo)) {
-        //直接在原始页面查找
-        setTimeout(() => {
-            answers = parseDataSolution();
-
-            logger.debug(answers);
-
-            if (answers.length) {
-                outputAnswers(answers);
-                if (store.userSettings.autoSolve) solveDataSolution(answers);
-            } else {
-                // 两种情况(同步 + 此处的timeout)都没有答案
-                if (!hasAnswer) {
-                    logger.info({ content: "此页面已适配，无答案" });
-                }
-            }
-        }, 2000);
+        if (store.userSettings.autoSolve) {
+            const result = await solveEt(answers, signal);
+            filled = answers.filter(a => a.type !== 'et-reference' && !result.unresolved.includes(a));
+        }
+    } else if (DATA_SOLUTION.includes(courseInfo) || document.querySelector('[data-solution]') || document.querySelector('.self_assessment')) {
+        kind = 'DATA_SOLUTION';
+        if (!current()) return;
+        answers = parseDataSolution();
+        if (store.userSettings.autoSolve) {
+            const result = await solveDataSolution(answers, signal);
+            filled = answers.filter(a => !result.unresolved.includes(a));
+        }
+        if (!answers.length) logger.info({ content: hasAppOnlyExercise()
+            ? '请在 WE Learn 手机应用中完成这页练习。'
+            : document.querySelector('[data-controltype="writing"]')
+            ? '本页有写作练习。'
+            : "此页面已适配，无答案" });
     } else if (READING.includes(courseInfo)) {
         let answerUrl =
             location.href.split("&")[0].replace("web.html?courseurl=", "data/") + ".xml";
-        dom = await queryData(answerUrl);
+        dom = await queryData(answerUrl, signal);
+        if (!current()) return;
         answers = parseReading(dom);
     } else {
-        logger.info({ content: `未适配的课程类型，请在Github反馈` });
-        logger.info({ content: `${courseInfo}` });
-        logger.info({ content: `注意页面上是否有二维码，且注明需在app中使用，这种题型只能用app` });
+        logger.info({ content: vocabularyPracticeAvailable()
+            ? '本页有词汇练习。'
+            : hasRecordingTask() || inspectUpload()
+            ? '本页需要录音或上传作品，请在课程页完成。'
+            : '本页未找到可填写的题目。' });
         logger.debug("未处理的课程类型");
         logger.debug(courseInfo);
         logger.debug(identifier);
@@ -184,8 +195,7 @@ export async function determineCourseType(iframeUrl: string) {
 
     logger.debug(answers);
 
-    if (answers.length) {
-        hasAnswer = true;
-        outputAnswers(answers);
+    if (answers.length && current()) {
+        outputAnswers(answers, iframeUrl, kind, filled);
     }
 }

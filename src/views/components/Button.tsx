@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import styled from "@emotion/styled";
 
@@ -41,9 +41,21 @@ export default function Button({
     onMouseEnter,
     onMouseLeave,
 }: IButtonProps) {
-    const [isButtonDisabled, setIsButtonDisabled] = useState(
-        typeof disabled === "number" ? false : !!disabled,
-    );
+    const [coolingDown, setCoolingDown] = useState(false);
+    const timer = useRef<ReturnType<typeof setTimeout>>();
+    const isButtonDisabled = typeof disabled === 'number' ? coolingDown : !!disabled;
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const activate = () => {
+        if (isButtonDisabled || timer.current) return;
+        if (typeof disabled === 'number') {
+            setCoolingDown(true);
+            timer.current = setTimeout(() => {
+                timer.current = undefined;
+                setCoolingDown(false);
+            }, disabled);
+        }
+        onClick?.();
+    };
 
     return (
         <ButtonContainer
@@ -52,15 +64,14 @@ export default function Button({
                 ...style,
             }}
             disabled={isButtonDisabled}
-            onClick={() => {
-                onClick && onClick();
-
-                if (typeof disabled === "number") {
-                    setIsButtonDisabled(true);
-
-                    setTimeout(() => {
-                        setIsButtonDisabled(false);
-                    }, disabled);
+            role="button"
+            aria-disabled={isButtonDisabled}
+            tabIndex={isButtonDisabled ? -1 : 0}
+            onClick={activate}
+            onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    activate();
                 }
             }}
             onMouseEnter={onMouseEnter}

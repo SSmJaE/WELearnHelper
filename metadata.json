@@ -1,22 +1,23 @@
 {
-    "apiServer": "http://47.100.166.53/api",
+    "apiServer": "https://47.100.166.53/api",
     "homepage": "https://www.github.com/SSmJaE/",
     "projects": {
         "welearn": {
             "title": "随行课堂网课助手",
             "name": "WELearn网课助手",
-            "version": "1.1.0",
+            "version": "1.2.0",
+            "extensionVersion": "1.2.0.6",
             "matches": [
                 "*://course.sflep.com/*",
                 "*://welearn.sflep.com/*",
                 "*://wetest.sflep.com/*",
                 "*://courseappserver.sflep.com/*",
-                "*://centercourseware.sflep.com/*"
+                "*://centercourseware.sflep.com/*",
+                "https://appcourse.sflep.com/*"
             ],
             "namespace": "https://github.com/SSmJaE/WELearnHelper",
-            "description": "显示WE Learn随行课堂题目答案；支持班级测试；自动答题；刷时长；基于生成式AI(ChatGPT)的答案生成",
+            "description": "随行课堂网页练习与题库助手，支持课程适配、参考答案、练习进度与可选的 AI 补答。",
             "connect": [
-                "localhost",
                 "47.100.166.53"
             ]
         },

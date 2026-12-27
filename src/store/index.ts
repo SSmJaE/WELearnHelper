@@ -39,6 +39,10 @@ class Store {
 
     /** 因为subscribe了这个key，如果直接替换(=)，会导致subscribe失效 */
     setUserSettings(userSettings: Partial<IWELearnSettings & ICommonSettings>) {
+        // Preserve old profiles that previously had continuous mode on and single-page fill off.
+        // Apply both values in the same update so subscribers never persist a conflicting pair.
+        if (userSettings?.autoCourseRun === true) userSettings = { ...userSettings, autoSolve: true };
+        else if (userSettings?.autoSolve === false) userSettings = { ...userSettings, autoCourseRun: false };
         for (const [key, value] of Object.entries(userSettings || {})) {
             // @ts-ignore
             this.userSettings[key] = value;
