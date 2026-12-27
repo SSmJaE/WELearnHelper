@@ -1,3 +1,4 @@
+import { sessionCached } from "./session-cache";
 import logger from "../utils/logger";
 import { IErrorDetail } from "./types";
 
@@ -55,26 +56,12 @@ export function requestErrorHandler(message: string = "请求异常，稍后再�
     };
 }
 
-/** 通过装饰器，实现每次会话仅请求一次——限流 */
+/** Cache successful no-argument calls, sharing in-flight work and retrying failures. */
 export function perSession(storageKey: string) {
     return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
         const originalMethod = descriptor.value;
-
-        descriptor.value = function (...args: any[]) {
-            const hasChecked = sessionStorage.getItem(storageKey);
-            if (!hasChecked) {
-                const result = originalMethod.apply(this, args);
-
-                logger.debug(`${storageKey}未执行过，开始执行`);
-                sessionStorage.setItem(storageKey, new Date().toISOString());
-
-                return result;
-            } else {
-                logger.debug(`${storageKey}已执行过，放弃执行`);
-                return Promise.resolve();
-            }
-        };
-
+        const cached = sessionCached(storageKey, () => originalMethod.call(target));
+        descriptor.value = cached;
         return descriptor;
     };
 }
