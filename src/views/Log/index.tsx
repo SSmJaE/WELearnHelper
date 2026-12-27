@@ -20,6 +20,7 @@ import { About } from "./About";
 import { ErrorRecord } from "./records/Error";
 import { InfoRecord } from "./records/Info";
 import { QuestionRecord } from "./records/Question";
+import { CourseStatus } from "./CourseStatus";
 
 function getAppTitle() {
     const defaultTitle = "EOCS网课助手";
@@ -364,6 +365,8 @@ export function LogPanel() {
                         </PopOver>
                     </div>
                 </MenuBar>
+
+                <CourseStatus visible={visibility.log} />
 
                 <SimpleBar
                     id="log-panel-log-container"

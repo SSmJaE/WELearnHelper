@@ -125,6 +125,11 @@ export async function initialUserSettings() {
     // 不能直接=，需要保证object的引用不变，因为subscribe了
     const saved = { ...await getValue("userSettings", {}) } as Partial<typeof store.userSettings> & { shareCourseReferences?: boolean };
     delete saved.shareCourseReferences; // Retired in beta.4. Never use the old flag to infer an AI preference.
+    if (saved.courseRunMaxPages !== undefined) {
+        const pages = Number(saved.courseRunMaxPages);
+        if (Number.isInteger(pages) && pages >= 1 && pages <= 200) saved.courseRunMaxPages = pages;
+        else delete saved.courseRunMaxPages;
+    }
     store.setUserSettings(saved);
     const backendAnswers = await answerPermission('backendAnswers', store.userSettings.backendAnswers);
     store.setUserSettings({ backendAnswers });
