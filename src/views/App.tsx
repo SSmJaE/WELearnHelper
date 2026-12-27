@@ -14,9 +14,12 @@ export const theme: Theme = {
         error: "rgb(231, 71, 93)",
     },
     answerTypeColorMapping: {
-        GPT: "orange",
+        "AI 参考": "#a95704",
         标答: "limegreen",
         参考: "#3579b8",
+        题库参考: "#19724a",
+        多人提供: "#3579b8",
+        按选项匹配: "#3579b8",
         无答案: "rgb(231, 71, 93)",
     },
 };

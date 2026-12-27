@@ -9,43 +9,30 @@ import { animated, config, useSpring, useSprings, useTrail } from "@react-spring
 import Button from "../../components/Button";
 import { InlineTag, useSlideIn } from "../../components/InlineTag";
 import { TypingAnimation } from "../../components/TypingAnimation";
+import { QuestionFeedback } from './QuestionFeedback';
 
 function SolveButton({ content: { solve, answerText } }: { content: IQuestionContent }) {
-    const [isHovering, setIsHovering] = useState(false);
-
-    // let buttonText: string = "解答该题";
-
-    // if (solve.couldSolve) {
-    //     if (solve.hasSolved) {
-    //         if (isHovering) {
-    //             buttonText = "再次解答";
-    //         } else {
-    //             buttonText = "已解答👌";
-    //         }
-    //     }
-    // } else {
-    //     buttonText = "无法解答";
-    // }
-
-    // TODO 完成这个功能
-    const buttonText = "无法解答";
-
+    const [busy, setBusy] = useState(false);
+    const [filled, setFilled] = useState(solve.hasSolved);
+    const pending = useRef(false);
+    const buttonText = busy ? "填入中…" : !solve.couldSolve ? "无法填入" : filled ? "再次填入" : "填入该题";
     return (
-        <Button
-            // TODO
-            disabled
-            // disabled={!solve.couldSolve}
-            onClick={() => {
-                solve.solveThis(answerText);
-            }}
-            onMouseEnter={() => {
-                setIsHovering(true);
-            }}
-            onMouseLeave={() => {
-                setIsHovering(false);
-            }}
-        >
-            {buttonText}
+        <Button disabled={!solve.couldSolve || busy} onClick={async () => {
+            if (pending.current) return;
+            pending.current = true;
+            setBusy(true);
+            try {
+                await solve.solveThis(answerText);
+                setFilled(true);
+            } catch (error) {
+                setFilled(false);
+                logger.info({ content: `填入失败：${String(error)}` });
+            } finally {
+                pending.current = false;
+                setBusy(false);
+            }
+        }}>
+            {filled && !busy ? "已填入 · " : ""}{buttonText}
         </Button>
     );
 }
@@ -105,8 +92,7 @@ export function QuestionRecord({ record }: { record: IQuestionRecord }) {
                 // ...(store.userSettings.enableTyping ? spring : {}),
             }}
         >
-            {/* 题号 */}
-            <InlineTag
+            {record.content.order && <InlineTag
                 style={{
                     ...spring,
                     backgroundColor: theme.colors.active,
@@ -115,8 +101,8 @@ export function QuestionRecord({ record }: { record: IQuestionRecord }) {
                 }}
             >
                 {record.content.order}
-            </InlineTag>
-            <InlineTag
+            </InlineTag>}
+            {record.content.info.content !== '无答案' && <InlineTag
                 style={{
                     ...spring,
                     // backgroundColor: "limegreen", // "red" "yellow"
@@ -127,9 +113,9 @@ export function QuestionRecord({ record }: { record: IQuestionRecord }) {
                     fontFamily: "华文新魏",
                 }}
             >
-                {/* 标答、无答案、GPT */}
+                {/* 答案来源 */}
                 {record.content.info.content}
-            </InlineTag>
+            </InlineTag>}
             {/* 至少两行的宽度，让inlineTag和inlineButton不会打架 */}
 
             {/* 不考虑虚拟列表的话，没必要conditional 选择typeit还是普通span */}
@@ -151,6 +137,7 @@ export function QuestionRecord({ record }: { record: IQuestionRecord }) {
                 </animated.span>
             )}
 
+            <QuestionFeedback content={record.content}/>
             <div
                 style={{
                     position: "absolute",
@@ -167,8 +154,10 @@ export function QuestionRecord({ record }: { record: IQuestionRecord }) {
                             {children}
                         </Button>
                     ))}
-                <SolveButton content={record.content} />
-                <CopyButton answerText={record.content.answerText} />
+                {record.content.info.content !== '无答案' && <>
+                    <SolveButton content={record.content} />
+                    <CopyButton answerText={record.content.answerText} />
+                </>}
             </div>
 
             {/* <div>hover时，在面板外部显示的tooltip(题目解析，或者听力原文)</div> */}

@@ -1,0 +1,232 @@
+import type { IQuestionWithAnswer } from '@api/welearn';
+import { writeControl, angularController, digest, ANSWER_OVERLAYS } from '../exercise/controls';
+
+export const overlays = ANSWER_OVERLAYS;
+const compact = (text: string | null | undefined) => (text || '').replace(/\s+/g, ' ').trim();
+type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+type Plan = { controls: Control[]; values: string[]; radio?: boolean };
+
+function nativeText(node: Element) {
+    const copy = node.cloneNode(true) as Element;
+    copy.querySelectorAll(overlays).forEach(child => child.remove());
+    return compact(copy.textContent);
+}
+
+function inputState(control: Control) {
+    return JSON.stringify([control.value, 'checked' in control ? control.checked : null]);
+}
+
+/** Only split explicit answer lists; commas and semicolons may belong to an answer. */
+function blankValues(answer: string, count: number): string[] {
+    let values: unknown;
+    if (/^\s*\[\s*"/.test(answer)) {
+        try { values = JSON.parse(answer); } catch { throw new Error('填空答案列表格式不完整'); }
+    } else if (count > 1 && /^\s*1[.)、]\s*/.test(answer) && /[\r\n]/.test(answer)) {
+        const lines = answer.trim().split(/\r?\n/).filter(line => line.trim());
+        values = lines.map((line, i) => {
+            const match = /^\s*(\d+)[.)、]\s*(.+)$/.exec(line);
+            if (!match || Number(match[1]) !== i + 1) throw new Error('填空答案编号不连续');
+            return match[2];
+        });
+    } else values = count === 1 ? [answer] : answer.split('、');
+    if (!Array.isArray(values) || values.length !== count || values.some(value => typeof value !== 'string' || !value.trim()))
+        throw new Error('答案数量与填空数量不一致');
+    return values.map(value => value.trim());
+}
+
+/** Semantic content and native input contracts, independent of presentational wrapper elements. */
+function fingerprint(item: HTMLElement) {
+    const copy = item.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll(overlays + ',script,style').forEach(node => node.remove());
+    copy.querySelectorAll('textarea,[id^="spWordCount_"]').forEach(node => node.textContent = '');
+    const attributes = (node: Element) => Array.from(node.attributes)
+        .filter(a => ['id','name','type','for','form','required','readonly','disabled','maxlength','multiple','onclick','oninput','onchange'].includes(a.name)
+            || /^(?:data-)?ng-/.test(a.name))
+        .sort((a,b) => a.name.localeCompare(b.name)).map(a => [a.name,a.value]);
+    const controls = Array.from(copy.querySelectorAll<Control>('input,textarea,select'));
+    const contract = (node: Control) => ({ tag: node.tagName, attributes: attributes(node),
+        radioValue: node.matches('input[type="radio"],input[type="checkbox"]') ? node.getAttribute('value') : null,
+        options: node.tagName === 'SELECT' ? Array.from((node as HTMLSelectElement).options).map(option =>
+            [option.value,compact(option.textContent),option.disabled,option.parentElement?.matches('optgroup[disabled]')]) : null });
+    const groups = Array.from(copy.querySelectorAll('.test_hov,.col-md-8,.test_sty_5')).map(group => ({
+        role: ['test_hov','col-md-8','test_sty_5'].filter(name => group.classList.contains(name)),
+        text: compact(group.textContent), controls: Array.from(group.querySelectorAll('input,textarea,select')).map(node => controls.indexOf(node as Control)) }));
+    return JSON.stringify({ text: compact(copy.textContent), controls: controls.map(contract), groups,
+        labels: Array.from(copy.querySelectorAll('label')).map(label => ({text:compact(label.textContent),for:label.htmlFor,
+            controls:Array.from(label.querySelectorAll('input,textarea,select')).map(node => controls.indexOf(node as Control))})),
+        media: Array.from(copy.querySelectorAll('audio,video,source,img,[data-soundsrc],a[href*="PlaySound"]')).map(node =>
+            ['src','href','data-soundsrc','poster','alt'].map(name => node.getAttribute(name))),
+        scopes: Array.from(copy.querySelectorAll('[ng-controller],[data-ng-controller],[ng-repeat],[data-ng-repeat]')).map(attributes) });
+}
+
+function nativeControls<T extends Element>(item: Element, selector: string): T[] {
+    return Array.from(item.querySelectorAll<T>(selector)).filter(node => !node.closest(overlays));
+}
+
+/** Preserve edits made while an asynchronous bank or model request is pending. */
+export function captureExamQuery(item: HTMLElement) {
+    const original = fingerprint(item);
+    const controls = nativeControls<Control>(item, 'input,textarea,select');
+    const inputs = controls.map(inputState);
+    return () => {
+        const now = nativeControls<Control>(item, 'input,textarea,select');
+        if (fingerprint(item) !== original || now.length !== controls.length ||
+            now.some((node, i) => node !== controls[i] || inputState(node) !== inputs[i]))
+            throw new Error('题目或输入已变化，本次查询已取消');
+    };
+}
+
+function usable(control: Control) {
+    if (!control.isConnected || control.disabled || control.matches(':disabled') ||
+        ('readOnly' in control && control.readOnly) || control.closest('[hidden],[inert]'))
+        throw new Error('答题控件已失效、只读或不可用');
+    for (let node: Element | null = control; node; node = node.parentElement) {
+        const style = node.ownerDocument.defaultView!.getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') throw new Error('答题控件当前不可见');
+    }
+}
+
+function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: number, total: number, answer: string): Plan {
+    if (!answer.trim() || question.answer_source === 'conflict') throw new Error('没有可填写的确定答案');
+    const type = question.question_type;
+    if ([0, 1, 4].includes(type)) {
+        const groups = nativeControls<HTMLElement>(item, type === 1 ? '.col-md-4 .test_hov' : '.test_hov');
+        if (groups.length !== total || !groups[index]) throw new Error('选择题数量与查询结果不一致');
+        const labels = nativeControls<HTMLLabelElement>(groups[index], 'label');
+        const texts = labels.map(label => nativeText(label).replace(/^\s*[A-Za-z]\)\s*/, ''));
+        if (!question.options || texts.length !== question.options.length || texts.length < 2 ||
+            texts.some((text, i) => !text || text !== compact(question.options![i])) || new Set(texts).size !== texts.length)
+            throw new Error('当前选项与查询结果不一致或存在歧义');
+        const target = texts.indexOf(compact(answer));
+        if (target < 0) throw new Error('答案不对应当前选项文本');
+        const controls = labels.map(label => {
+            const inputs = nativeControls<HTMLInputElement>(label, 'input[type="radio"]');
+            if (inputs.length !== 1) throw new Error('选项缺少唯一原生单选控件');
+            return inputs[0];
+        });
+        if (!controls[0].name || controls.some(control => control.name !== controls[0].name))
+            throw new Error('选项不属于同一单选题组');
+        const peers = Array.from(item.ownerDocument.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+            .filter(control => control.name === controls[0].name && control.form === controls[0].form);
+        if (peers.length !== controls.length || peers.some(control => !controls.includes(control)))
+            throw new Error('页面存在重名的其他单选题组');
+        return { controls, values: [String(target)], radio: true };
+    }
+    if ([3, 7, 8, 11].includes(type)) {
+        const controls = nativeControls<Control>(item, 'input,textarea,select').filter(node => node.id === question.question_id);
+        if (controls.length !== 1) throw new Error('题目缺少唯一对应控件');
+        const control = controls[0];
+        if (type === 3) {
+            if (control.tagName !== 'SELECT') throw new Error('排序题控件类型不匹配');
+            const options = Array.from((control as HTMLSelectElement).options).filter(option => compact(option.textContent) === compact(answer));
+            if (options.length !== 1 || options[0].disabled || !options[0].value || options[0].parentElement?.matches('optgroup[disabled]'))
+                throw new Error('排序答案不对应唯一可用选项');
+            return { controls, values: [options[0].value] };
+        }
+        if (control.tagName !== 'TEXTAREA' && !(control.tagName === 'INPUT' && (control as HTMLInputElement).type === 'text'))
+            throw new Error('文本题控件类型不匹配');
+        return { controls, values: [answer] };
+    }
+    if ([2, 5, 6].includes(type)) {
+        const controls = nativeControls<HTMLInputElement>(item, 'input[id^="txt_"]');
+        const numbered = controls.length > 0 && controls.every((control, i) => control.id === `${question.question_id}_${i + 1}`);
+        // New banked-cloze pages identify native inputs by visible question number; the parser hashes the entire prompt.
+        const hashedBank = type === 2 && total === 1 && /^txt_[A-F0-9]{64}$/.test(question.question_id) &&
+            controls.every(control => /^txt_\d+$/.test(control.id)) && new Set(controls.map(control => control.id)).size === controls.length;
+        if (!controls.length || controls.some(control => control.type !== 'text') || !numbered && !hashedBank)
+            throw new Error('填空控件编号不完整或不连续');
+        let values = blankValues(answer, controls.length);
+        if (type === 2) {
+            const options = nativeControls<HTMLElement>(item, '.test_sty_5 span').map(node => /^\s*([A-Z])\)\s*(.+?)\s*$/.exec(nativeText(node)));
+            if (!question.options?.length || options.length !== question.options.length || options.some((match, i) =>
+                !match || match[1] !== String.fromCharCode(65 + i) || compact(match[2]) !== compact(question.options![i].replace(/^\s*[A-Z]\)\s*/, ''))))
+                throw new Error('当前词库与查询结果不一致');
+            const texts = options.map(match => compact(match![2]));
+            if (new Set(texts).size !== texts.length) throw new Error('词库存在重复选项');
+            values = values.map(value => {
+                const text = compact(value);
+                const index = texts.indexOf(text);
+                const letterIndex = /^[A-Z]$/i.test(text) ? text.toUpperCase().charCodeAt(0) - 65 : -1;
+                if (letterIndex >= 0 && letterIndex < options.length) {
+                    if (index >= 0 && index !== letterIndex) throw new Error('答案在词项文本和选项字母之间存在歧义');
+                    return text.toUpperCase();
+                }
+                if (index < 0) throw new Error('填空答案不对应当前词库');
+                return String.fromCharCode(65 + index);
+            });
+        }
+        return { controls, values };
+    }
+    throw new Error('此题型尚未验证控件绑定');
+}
+
+/** Bind the exact query response to its still-loaded native controls; never navigate or submit. */
+export function createExamBindings(item: HTMLElement, questions: IQuestionWithAnswer[]) {
+    const page = item.ownerDocument.location.href;
+    const part = item.ownerDocument.querySelector('#ulParts > li.active');
+    const original = fingerprint(item);
+    let busy = false;
+    const current = () => {
+        if (!item.isConnected || item.ownerDocument.location.href !== page ||
+            item.ownerDocument.querySelector('#ulParts > li.active') !== part || fingerprint(item) !== original)
+            throw new Error('题目页面已变化，请重新查询答案');
+    };
+    return questions.map((question, index) => {
+        let captured: Plan | undefined;
+        let acceptedInputs: string[] = [];
+        const answer = question.answer_text || question.answer_text_gpt || '';
+        try {
+            current();
+            const candidate = buildPlan(item, question, index, questions.length, answer);
+            candidate.controls.forEach(usable);
+            captured = candidate;
+            acceptedInputs = candidate.controls.map(inputState);
+        } catch { /* Unsupported and ambiguous bindings remain visibly unavailable. */ }
+        return {
+            couldSolve: !!captured, hasSolved: false,
+            async solveThis(text: string) {
+                if (!captured) throw new Error('本题尚无可靠的控件绑定');
+                if (busy) throw new Error('当前题组正在填写，请稍候');
+                current();
+                const plan = buildPlan(item, question, index, questions.length, text);
+                if (plan.controls.some((control, i) => control !== captured!.controls[i])) throw new Error('答题控件已替换，请重新查询');
+                plan.controls.forEach(usable);
+                const expectedInputs = [...acceptedInputs];
+                const unchanged = (ownWrite = -1) => {
+                    if (plan.controls.some((control, i) => i !== ownWrite && inputState(control) !== expectedInputs[i]))
+                        throw new Error('输入已被用户或其他程序更改，检测到变化，请重新查询后再填写');
+                };
+                unchanged();
+                for (const [i, control] of plan.controls.entries()) {
+                    if (!plan.radio && control.hasAttribute('maxlength') && 'maxLength' in control && control.maxLength >= 0 && plan.values[i].length > control.maxLength)
+                        throw new Error('答案超过输入框长度限制');
+                }
+                busy = true;
+                try {
+                    if (plan.radio) {
+                        const target = Number(plan.values[0]);
+                        plan.controls[target].click();
+                        digest();
+                        current(); plan.controls.forEach(usable);
+                        if (plan.controls.some((control, i) => (control as HTMLInputElement).checked !== (i === target)))
+                            throw new Error('页面没有接受选项点击');
+                        const model = angularController(plan.controls[target], 'ngModel');
+                        if (model && (model.$valid !== true || model.$pending && Object.keys(model.$pending).length || model.$modelValue === undefined || model.$modelValue !== model.$viewValue))
+                            throw new Error('页面模型尚未接受选项');
+                    } else {
+                        for (const [i, control] of plan.controls.entries()) {
+                            current(); usable(control); unchanged();
+                            await writeControl(control, plan.values[i]);
+                            current(); usable(control);
+                            unchanged(i);
+                            expectedInputs[i] = inputState(control);
+                        }
+                        unchanged();
+                    }
+                    acceptedInputs = plan.controls.map(inputState);
+                    return { filled: plan.radio ? 1 : plan.controls.length };
+                } finally { busy = false; }
+            },
+        };
+    });
+}

@@ -36,9 +36,10 @@ export interface IRecord<T = RecordType, C = any> {
 }
 
 export interface IQuestionContent {
+    feedback?: { key: string; version?: string; source?: string };
     order: string;
     info: {
-        content: "标答" | "参考" | "无答案" | "GPT";
+        content: "标答" | "参考" | "题库参考" | "按选项匹配" | "多人提供" | "无答案" | "AI 参考";
         color?: string;
     };
     answerText: string;
@@ -84,11 +85,11 @@ export class Logger {
     }
 
     private addLog(log: IRecord) {
-        // if (this.logs.length > this.maxSize + this.shiftOffset) {
-        //     useStore.setState({ logs: this.logs.slice(this.shiftOffset) });
-        // }
-
         store.logs.push(log);
+        // Question records retain DOM nodes and callbacks; release old pages in long sessions.
+        if (store.logs.length > this.maxSize + this.shiftOffset) {
+            store.logs.splice(0, store.logs.length - this.maxSize);
+        }
 
         if (store.userSettings.autoScrollDown) {
             scrollDown();
