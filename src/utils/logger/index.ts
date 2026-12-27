@@ -38,7 +38,7 @@ export interface IRecord<T = RecordType, C = any> {
 export interface IQuestionContent {
     order: string;
     info: {
-        content: "标答" | "无答案" | "GPT";
+        content: "标答" | "参考" | "无答案" | "GPT";
         color?: string;
     };
     answerText: string;
@@ -49,7 +49,7 @@ export interface IQuestionContent {
     solve: {
         couldSolve: boolean;
         hasSolved: boolean;
-        solveThis: (answerText: string) => void;
+        solveThis: (answerText: string) => void | Promise<unknown>;
     };
 }
 

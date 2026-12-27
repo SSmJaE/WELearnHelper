@@ -12,6 +12,7 @@ declare module "@emotion/react" {
         answerTypeColorMapping: {
             GPT: string;
             标答: string;
+            参考: string;
             无答案: string;
         };
     }

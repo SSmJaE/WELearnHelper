@@ -16,6 +16,7 @@ export const theme: Theme = {
     answerTypeColorMapping: {
         GPT: "orange",
         标答: "limegreen",
+        参考: "#3579b8",
         无答案: "rgb(231, 71, 93)",
     },
 };
