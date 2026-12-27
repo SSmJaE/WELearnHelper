@@ -18,7 +18,7 @@ export const WELearnTimeSettings: SectionSetting<IWELearnTimeSettings>[] = [
                 // type: "switch",
                 default: false,
                 valueType: "boolean",
-                description: "是否定时切换下一页，仅用于刷时长",
+                description: "定时切换下一页；答题时等待，不代表平台已记录学习时长",
             },
             {
                 id: "loopRefresh",
@@ -26,7 +26,7 @@ export const WELearnTimeSettings: SectionSetting<IWELearnTimeSettings>[] = [
                 // type: "switch",
                 default: false,
                 valueType: "boolean",
-                description: "一遍刷完，是否跳转到开头；自动跳过封锁章节",
+                description: "到达最后一页后，是否通过课程原有入口返回第一页",
             },
             {
                 id: "randomRefresh",
@@ -41,7 +41,7 @@ export const WELearnTimeSettings: SectionSetting<IWELearnTimeSettings>[] = [
                 name: "切换下限",
                 default: 5,
                 valueType: "number",
-                description: "单位分钟；we learn允许一个页面最多挂30分钟，所以不要大于30",
+                description: "单位分钟；随机下限必须大于0且不超过上限",
             },
             {
                 id: "refreshIntervalMax",

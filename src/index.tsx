@@ -1,5 +1,6 @@
 import "@src/projects/welearn/initial";
 import { initializeExercise } from '@src/projects/welearn/exercise/initial';
+import { initializeTime } from '@src/projects/welearn/time/initial';
 import "@icon-park/react/styles/index.css";
 
 import React from "react";
@@ -58,5 +59,6 @@ function initialize() {
 (async function () {
     await initialUserSettings();
     initializeExercise();
+    initializeTime();
     initialize();
 })();

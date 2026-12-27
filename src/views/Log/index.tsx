@@ -20,6 +20,7 @@ import { About } from "./About";
 import { ErrorRecord } from "./records/Error";
 import { InfoRecord } from "./records/Info";
 import { QuestionRecord } from "./records/Question";
+import { TimeStatus } from "./TimeStatus";
 import { CourseStatus } from "./CourseStatus";
 
 function getAppTitle() {
@@ -367,6 +368,7 @@ export function LogPanel() {
                 </MenuBar>
 
                 <CourseStatus visible={visibility.log} />
+                <TimeStatus visible={visibility.log} />
 
                 <SimpleBar
                     id="log-panel-log-container"
