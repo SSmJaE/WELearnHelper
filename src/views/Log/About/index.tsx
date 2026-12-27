@@ -25,7 +25,7 @@ export const About = memo(function () {
 
     useEffect(() => {
         getValue<string[]>("VERSION_INFO", []).then((messages) => {
-            setVersionInfo(messages);
+            setVersionInfo(messages.filter(message => !message.startsWith('题库服务；AI 输出为候选答案')));
 
             logger.debug("成功设置about页面的版本信息");
         });

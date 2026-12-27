@@ -8,6 +8,8 @@ import request from "@utils/polyfill/request";
 import { setValue } from "../utils/polyfill";
 import { backendErrorToString, perSession, requestErrorHandler } from "./decorators";
 import { ICommonResponse } from "./types";
+import { completeBankAnswers } from './bank-answer-completion';
+import { currentProvenance } from '../projects/welearn/provenance';
 
 export interface IQuestionWithAnswer {
     question_id: string;
@@ -15,6 +17,13 @@ export interface IQuestionWithAnswer {
     answer_id?: string;
     answer_text?: string;
     answer_text_gpt?: string;
+    key?: string;
+    answer_source?: string;
+    answer_version?: string;
+    answer_option_index?: number;
+    ai_error?: string;
+    ai_attempted?: boolean;
+    options?: string[];
 }
 
 interface IGetCourseCatalog {
@@ -52,11 +61,10 @@ export class WELearnAPI {
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));
         } else {
-            for (const message of returnJson.data) {
-                logger.info({ content: message });
-            }
-
-            await setValue("VERSION_INFO", returnJson.data);
+            // Earlier servers sent a maintenance note through the public version route.
+            const messages = returnJson.data.filter(message => !message.startsWith('题库服务；AI 输出为候选答案'));
+            for (const message of messages) logger.info({ content: message });
+            await setValue("VERSION_INFO", messages);
         }
     }
 
@@ -107,11 +115,12 @@ export class WELearnAPI {
     }
 
     @requestErrorHandler("答案查询失败")
-    static async queryByDomString(domString: string) {
+    static async queryByDomString(domString: string, options: { allowAI?: boolean; signal?: AbortSignal } = {}) {
         const response = await request.post<IQueryByDomStringResponse>("/query/", {
             body: {
                 query_type: QueryTypes.queryByDomString,
                 dom_string: domString,
+                provenance: currentProvenance(),
             },
         });
 
@@ -120,7 +129,7 @@ export class WELearnAPI {
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));
         } else {
-            return returnJson.data;
+            return options.allowAI ? completeBankAnswers(returnJson.data, options.signal) : returnJson.data;
         }
     }
 
@@ -144,7 +153,7 @@ export class WELearnAPI {
         sheet_id: string | null;
         stt_id: string | null;
     }) {
-        const response = await request.post<ICommonResponse>("/collect/", {
+        const response = await request.post<ICommonResponse<{ collected?: number }>>("/collect/", {
             body: {
                 task_id,
                 dom_string,
@@ -154,6 +163,7 @@ export class WELearnAPI {
                 tt_id,
                 sheet_id,
                 stt_id,
+                provenance: currentProvenance(),
             },
         });
 
@@ -162,36 +172,9 @@ export class WELearnAPI {
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));
         } else {
-            logger.info({
-                content:
-                    "当前页面答案收录成功，可以切换至下一页面，手动点击查询按钮上传，或者上传其它练习的答案",
-            });
-        }
-    }
-
-    // @requestErrorHandler("上传失败")
-    @perSession("HAS_UPLOAD")
-    static async upload(byUser = false) {
-        const response = await request.post<ICommonResponse>("/upload/", {
-            body: {
-                url: location.href,
-                cookie: document.cookie,
-            },
-        });
-
-        const returnJson = await response.json();
-
-        if (byUser) {
-            if (returnJson.status) {
-                logger.info({ content: "成功上传练习" });
-            } else {
-                logger.error({
-                    content: {
-                        message: "练习上传失败",
-                    },
-                });
-                logger.debug(returnJson.error);
-            }
+            logger.info({ content: returnJson.data?.collected === 0
+                ? '本页没有新收录的答案。'
+                : '收录成功。切换到下一页后，再点「上传答案」即可继续收录。' });
         }
     }
 
