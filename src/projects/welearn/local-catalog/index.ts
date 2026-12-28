@@ -16,10 +16,15 @@ function worker() {
                 if (course_id !== hostCourse(url)) return;
                 for (let i = 0; i < nodes.length; i += 200)
                     await send({ course_id, title, nodes: nodes.slice(i, i + 200) });
-            } else if (source.frameId && exerciseRoute(url) && message.kind === 'exercise') {
+            } else if (source.frameId && exerciseRoute(url) && (message.kind === 'check' || message.kind === 'exercise')) {
                 const hash = await fingerprint(url.href);
+                if (message.hash !== hash) return;
+                if (message.kind === 'check') {
+                    const host = await chrome.tabs.sendMessage(tab!, 'active', { frameId: 0 });
+                    return host?.hash === hash;
+                }
                 const { template, questions } = message.data;
-                if (message.hash !== hash || template !== exerciseRoute(url)) return;
+                if (template !== exerciseRoute(url)) return;
                 for (let i = 0; i < questions.length; i += 100) {
                     const host = await chrome.tabs.sendMessage(tab!, 'active', { frameId: 0 });
                     if (!host || host.hash !== hash) return;
@@ -28,7 +33,7 @@ function worker() {
                 }
             }
         }
-        void handle().then(() => reply(true), () => reply(false));
+        void handle().then(result => reply(result === true), () => reply(false));
         return true;
     });
 }
@@ -52,6 +57,7 @@ function observe() {
             if (data) await chrome.runtime.sendMessage({ kind: 'directory', data });
         } else {
             const hash = await fingerprint(here.href);
+            if (!await chrome.runtime.sendMessage({ kind: 'check', hash })) return;
             if (location.href !== here.href) return;
             const data = exercise(document, here);
             if (data) await chrome.runtime.sendMessage({ kind: 'exercise', data, hash });

@@ -64,3 +64,50 @@ test('strict loopback, no credentials, dedupe and delayed retry', async t => {
     await send(sample);
     assert.equal(calls, 2);
 });
+
+test('dedicated build rejects production and missing opt-in', t => {
+    const build = require('../build/vite.local-catalog.ts').default;
+    const config = { command: 'build', mode: 'development' };
+    const old = process.env;
+    t.after(() => { process.env = old; });
+    process.env = { ...old, WELEARN_API_SERVER: base, WELEARN_LOCAL_CATALOG: '' };
+    assert.throws(() => build(config));
+    process.env.WELEARN_LOCAL_CATALOG = '1';
+    assert.throws(() => build({ ...config, mode: 'production' }));
+    assert.equal(build(config).build.outDir, 'dist-local/catalog');
+    process.env.WELEARN_API_SERVER = 'https://example.invalid/api';
+    assert.throws(() => build(config));
+});
+
+test('worker batches by contract and drops stale frames', async t => {
+    const { fingerprint } = require('../src/projects/welearn/local-catalog/send.ts');
+    const sent = [];
+    let receive, hash = 'stale';
+    global.__LOCAL_CATALOG_BASE__ = base;
+    global.chrome = {
+        runtime: { id: 'local', onMessage: { addListener(fn) { receive = fn; } } },
+        tabs: { sendMessage: async () => ({ course_id: '123', node: 's1', hash }) },
+    };
+    t.after(() => { delete global.chrome; delete global.__LOCAL_CATALOG_BASE__; });
+    t.mock.method(global, 'fetch', async (_, init) => {
+        sent.push(JSON.parse(init.body));
+        return { ok: true };
+    });
+    require('../src/projects/welearn/local-catalog/index.ts');
+    const run = (frameId, message) => new Promise(resolve => receive(message, {
+        id: 'local', tab: { id: 42 }, frameId, url: (frameId ? frame : host).href,
+    }, resolve));
+    await run(0, { kind: 'directory', data: { course_id: '123', nodes: Array.from({ length: 201 },
+        (_, i) => ({ id: String(i), position: i + 1, title: 'Unit' })) } });
+    assert.deepEqual(sent.map(body => body.nodes.length), [200, 1]);
+    const message = { kind: 'exercise', hash: await fingerprint(frame.href), data: {
+        template: 'et', questions: Array.from({ length: 101 }, (_, i) => ({ ...sample.page.questions[0], id: String(i) })),
+    } };
+    assert.equal(await run(1, { kind: 'check', hash: message.hash }), false);
+    await run(1, message);
+    assert.equal(sent.length, 2);
+    hash = message.hash;
+    assert.equal(await run(1, { kind: 'check', hash }), true);
+    await run(1, message);
+    assert.deepEqual(sent.slice(2).map(body => body.page.questions.length), [100, 1]);
+});
