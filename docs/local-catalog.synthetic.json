@@ -1,0 +1,14 @@
+{
+  "course_id": "123",
+  "title": "Synthetic English",
+  "nodes": [{"id": "s1", "title": "Unit One", "position": 1}],
+  "page": {
+    "id": "s1",
+    "node": "s1",
+    "template": "et",
+    "questions": [
+      {"id": "q1", "type": "choice", "context": "Which is a color?", "options": ["Blue", "Desk"]},
+      {"id": "q2", "type": "true_false", "context": "A day has 24 hours."}
+    ]
+  }
+}
