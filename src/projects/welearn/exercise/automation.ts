@@ -12,6 +12,7 @@ import { vocabularyPracticeAvailable, runVocabularyPractice } from './wordTest/a
 import { prepareWriting, parseWriting, writingSubmissionEvidence, writingContext } from './writing';
 import { submissionRecovery, recoveryOutcome } from './submission-recovery';
 import type { SubmissionRecoveryState } from './submission-recovery';
+import { courseReferences } from './references';
 
 export interface ExerciseQuestion {
     id: string;
@@ -20,7 +21,11 @@ export interface ExerciseQuestion {
     courseUrl: string;
     provenance?: import('../provenance').PageProvenance;
 }
-export interface CourseReference { question: ExerciseQuestion; answer: string; kind: string }
+export interface CourseReference {
+    question: Omit<ExerciseQuestion, 'provenance'> & { options?: string[]; context_text?: string };
+    answer: string;
+    kind: string;
+}
 export type AnswerProvider = ((question: ExerciseQuestion, signal?: AbortSignal) => Promise<string | undefined>) & {
     collect?: (references: CourseReference[], signal?: AbortSignal) => Promise<void>;
 };
@@ -165,7 +170,7 @@ export async function readExercise(signal?: AbortSignal): Promise<{ kind: string
         // The source-only parser returns nodes in a separate document. Bind the
         // actual course control before sending a prompt or waiting for its reply.
         const answers = parsed.map(answer => answer.type === 'et-reference' ? answer
-            : { ...answer, element: resolveEtQuestion(answer) });
+            : { ...answer, etSource: answer.element, element: resolveEtQuestion(answer) });
         return { kind: 'ET', answers, recordingRequired, upload };
     }
     if (isManifestCourse() && document.querySelector('#divTest .pattern'))
@@ -706,9 +711,8 @@ export async function runExercisePage(options: RunOptions = {}) {
             // Reused controls with a changed question or source answer must be filled again.
             const sources = new Map(parsed.map(answer => [answer, answer.text]));
             const answers = parsed.filter(answer => !answer.element || written.get(answer.element) !== answerSignature(answer, answer.text));
-            if (options.answerProvider?.collect && !options.testAnswers && !start) {
-                const references = answers.filter(a => !a.unsupported && !a.needsAnswer && a.text?.trim() && !['adl-self-assessment','et-reference'].includes(a.type))
-                    .map(a => ({ question: questionForAnswer(a, page), answer: a.text, kind })).filter(r => r.question.context.trim());
+            if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest) {
+                const references = courseReferences(answers, kind, page);
                 if (references.length) {
                     const current = answerPreparationGuard(parsed, page, options.signal);
                     for (let offset = 0; offset < references.length; offset += 100) { current(); await options.answerProvider.collect(references.slice(offset, offset + 100), options.signal); }

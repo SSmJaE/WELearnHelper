@@ -66,7 +66,7 @@ export function parseManifest(dom: Document, live: Document = document): Answer[
         context?.querySelectorAll('[responseIdentifier]').forEach(node => {
             if (node.getAttribute('identifier') !== id) node.replaceWith(dom.createTextNode(' ___ '));
         });
-        const common = { unsupported: false, assertCurrent,
+        const common = { unsupported: false, assertCurrent, manifestInteraction: interaction,
             manifestContext: normalized(context?.textContent || interaction.textContent), manifestResponseId: responseId };
         if (type === 'blankchoiceinteraction' || type === 'matchinteraction' || type === 'textentryinteraction' && matches.length > 1) {
             const entries = type === 'blankchoiceinteraction' ? Array.from(interaction.querySelectorAll('textEntry'))
