@@ -4,6 +4,7 @@ import { registerSubmissionIdentityBridge, submissionIdentityKey } from './submi
 import { pageWindow } from './controls';
 import { activityBusy, navigationPending, reserveNavigation, releaseNavigation } from './activity';
 import { captureProvenance, receiveHostProvenance } from '../provenance';
+import { ordinaryReference, referenceRoute } from './reference-contract';
 
 const CHANNEL = 'WELearnHelper.exercise.v1';
 const DESKTOP_COURSE_ORIGIN = 'https://centercourseware.sflep.com';
@@ -161,10 +162,7 @@ export function installCourseRunner() {
         });
           const enrich = (question: ExerciseQuestion) => ({ ...question, provenance: captureProvenance(typeof document === 'undefined' ? undefined : document, location.href) });
           const remote: AnswerProvider = (question, signal) => request('answer', { question: enrich(question) }, signal);
-          remote.collect = (references, signal) => {
-              const provenance = captureProvenance(typeof document === 'undefined' ? undefined : document, location.href);
-              return request('collect-references', { references: references.map(r => ({ ...r, question: { ...r.question, provenance } })) }, signal);
-          };
+          remote.collect = (references, signal) => request('collect-references', { references }, signal);
           return remote;
         };
         const api = {
@@ -492,10 +490,16 @@ export function installCourseRunner() {
                     const answerId = event.data.id;
                     const collect = async () => {
                         const references = event.data.references;
-                        if (!Array.isArray(references) || !references.length || references.length > 100 || references.some(r => !validQuestion(r?.question, frame()?.src || '') || !['ET','MANIFEST','DATA_SOLUTION'].includes(r.kind) || typeof r.answer !== 'string' || !r.answer.trim() || r.answer.length > 20000)) throw new Error('Invalid course reference batch');
-                        const host = captureProvenance(document, location.href);
-                        await provider?.collect?.(references.map(r => ({ ...r, question: { ...r.question, provenance: { ...host, host_url: host.page_url, page_url: r.question.courseUrl,
-                            evidence: [...host.evidence, ...(Array.isArray(r.question.provenance?.evidence) ? r.question.provenance.evidence : [])].slice(0, 64) } } })), answerAbort.signal);
+                        const route = referenceRoute(frame()?.src || '');
+                        if (!Array.isArray(references) || !references.length || references.length > 100)
+                            throw new Error('Invalid course reference batch');
+                        const records = references.map(r => {
+                            if (!validQuestion(r?.question, route)) throw new Error('Invalid course reference page');
+                            const record = ordinaryReference(r);
+                            if (!record) throw new Error('Invalid course reference');
+                            return record;
+                        });
+                        await provider?.collect?.(records, answerAbort.signal);
                     };
                     void (event.data.command === 'collect-references' ? collect() : requestAnswer(resolveAnswer, event.data.question, answerAbort.signal)).then(answer => {
                         if (checkPage()) source.postMessage({ channel: CHANNEL, id: answerId, answer }, COURSE_ORIGIN);

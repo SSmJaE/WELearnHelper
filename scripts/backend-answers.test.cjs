@@ -6,6 +6,9 @@ const ts = require('typescript');
 const path = require('node:path');
 const compile = file => ts.transpileModule(fs.readFileSync(path.join(__dirname, '../', file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const providerSource = compile('src/api/exercise-answers.ts');
+const contract = {};
+vm.runInNewContext(compile('src/projects/welearn/exercise/reference-contract.ts'), { exports: contract, URL, URLSearchParams });
+require('./practice-references.test.cjs');
 const compactSource = compile('src/api/compact-query.ts');
 const welearnSource = compile('src/api/welearn.ts');
 const handle = 'a'.repeat(48);
@@ -84,7 +87,7 @@ const id = '12345678-1234-1234-1234-123456789abc';
 function provider(responses) {
     const calls = [], exports = {}, controller = new AbortController();
     const request = { post: async (...args) => { calls.push(args); return { json: async () => responses.shift() }; }, get: async (...args) => { calls.push(args); return { json: async () => responses.shift() }; } };
-    vm.runInNewContext(providerSource, { exports, require: id => id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: request }), Date, Promise,
+    vm.runInNewContext(providerSource, { exports, require: id => id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: request }), Date, Promise,
         setTimeout: callback => setTimeout(callback, 1), clearTimeout, URL, URLSearchParams });
     return { run: exports.backendAnswerProvider, calls, controller };
 }
