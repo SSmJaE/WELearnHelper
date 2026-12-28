@@ -9,6 +9,7 @@ import { setValue } from "../utils/polyfill";
 import { backendErrorToString, perSession, requestErrorHandler } from "./decorators";
 import { ICommonResponse } from "./types";
 import { completeBankAnswers } from './bank-answer-completion';
+import { queryDom } from './compact-query';
 import { currentProvenance } from '../projects/welearn/provenance';
 
 export interface IQuestionWithAnswer {
@@ -37,13 +38,11 @@ interface IGetCourseCatalog {
 type ICheckVersionReturn = ICommonResponse<string[]>;
 type IQueryByTaskIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IQueryByQuestionIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
-type IQueryByDomStringResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IGetCourseCatalogResponse = ICommonResponse<IGetCourseCatalog>;
 
 enum QueryTypes {
     queryByTaskId,
     queryByQuestionId,
-    queryByDomString,
 }
 
 export class WELearnAPI {
@@ -116,15 +115,7 @@ export class WELearnAPI {
 
     @requestErrorHandler("答案查询失败")
     static async queryByDomString(domString: string, options: { allowAI?: boolean; signal?: AbortSignal } = {}) {
-        const response = await request.post<IQueryByDomStringResponse>("/query/", {
-            body: {
-                query_type: QueryTypes.queryByDomString,
-                dom_string: domString,
-                provenance: currentProvenance(),
-            },
-        });
-
-        const returnJson = await response.json();
+        const returnJson = await queryDom(domString, options.signal);
 
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));

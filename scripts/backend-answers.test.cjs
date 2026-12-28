@@ -6,6 +6,80 @@ const ts = require('typescript');
 const path = require('node:path');
 const compile = file => ts.transpileModule(fs.readFileSync(path.join(__dirname, '../', file), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const providerSource = compile('src/api/exercise-answers.ts');
+const compactSource = compile('src/api/compact-query.ts');
+const welearnSource = compile('src/api/welearn.ts');
+const handle = 'a'.repeat(48);
+const issued = { status: true, data: [], compact: 'dom-v1', page_handle: handle };
+const miss = { status: false, compact: 'dom-v1', miss: true };
+function domQueries(responses, crypto = require('node:crypto').webcrypto) {
+    const calls = [], completed = [], source = { version: 1, evidence: [] };
+    const deps = {
+        '@utils/polyfill/request': { default: { post: async (path, { body }) => {
+            assert.equal(path, '/query/');
+            calls.push(JSON.parse(JSON.stringify(body)));
+            const next = responses.shift();
+            if (next instanceof Error) throw next;
+            return { json: async () => next };
+        } } },
+        '../projects/welearn/provenance': { currentProvenance: () => source },
+        './decorators': { requestErrorHandler: () => () => {}, perSession: () => () => {},
+            backendErrorToString: error => error.message },
+        './bank-answer-completion': { completeBankAnswers: data => { completed.push(data); return data; } },
+        './compact-query': {},
+    };
+    const clock = { now: () => 1000 };
+    const api = {}, context = { require: id => deps[id], crypto, TextEncoder, Date: clock };
+    vm.runInNewContext(compactSource, { ...context, exports: deps['./compact-query'] });
+    vm.runInNewContext(welearnSource, { ...context, exports: api });
+    return { run: api.WELearnAPI.queryByDomString, calls, completed, source, clock };
+}
+test('DOM reference requires negotiation and identical source and HTML', async () => {
+    const f = domQueries([{ status: true, data: [] }, issued, { status: true, data: ['new'] }, issued, issued]);
+    await f.run('AB');
+    await f.run('AB');
+    assert.deepEqual(await f.run('AB'), ['new']);
+    await f.run('BA');
+    f.source.evidence.push({ field: 'course_id', value: '2' });
+    await f.run('AB');
+    assert.deepEqual(f.calls.map(body => body.dom_string), ['AB', 'AB', undefined, 'BA', 'AB']);
+    assert.deepEqual(f.calls[2], { query_type: 2, compact: 'dom-v1', page_handle: handle });
+});
+test('only an explicit miss resends HTML once, with one AI completion', async () => {
+    const f = domQueries([issued, miss, issued]);
+    await f.run('A');
+    await f.run('A', { allowAI: true });
+    assert.deepEqual(f.calls.map(body => body.dom_string), ['A', undefined, 'A']);
+    assert.equal(f.completed.length, 1);
+    for (const failure of [Error('network'), Error('429'), Error('503'),
+        { ...miss, error: { message: 'busy' } }, { ...miss, compact: 'other', error: { message: 'bad' } }]) {
+        const g = domQueries([issued, failure]);
+        await g.run('A');
+        await assert.rejects(g.run('A', { allowAI: true }));
+        assert.equal(g.calls.length, 2);
+        assert.equal(g.completed.length, 0);
+    }
+});
+test('DOM cache is bounded, expires locally and can run without Web Crypto', async () => {
+    const f = domQueries(Array(67).fill(issued));
+    for (let i = 0; i < 65; i++) await f.run(String(i));
+    await f.run('0');
+    assert.equal(f.calls[65].dom_string, '0');
+    f.clock.now = () => 106000;
+    await f.run('0');
+    assert.equal(f.calls[66].dom_string, '0');
+    const g = domQueries([issued, issued], null);
+    await g.run('A');
+    await g.run('A');
+    assert.ok(g.calls.every(body => body.dom_string === 'A' && !body.compact));
+});
+test('aborted DOM requests do not fall back or run AI', async () => {
+    const controller = new AbortController();
+    const f = domQueries([issued, { ...miss, get miss() { controller.abort(); return true; } }]);
+    await f.run('A');
+    await assert.rejects(f.run('A', { allowAI: true, signal: controller.signal }), { name: 'AbortError' });
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.completed.length, 0);
+});
 const id = '12345678-1234-1234-1234-123456789abc';
 function provider(responses) {
     const calls = [], exports = {}, controller = new AbortController();
