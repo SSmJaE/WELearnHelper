@@ -99,15 +99,18 @@ test('worker batches by contract and drops stale frames', async t => {
     }, resolve));
     await run(0, { kind: 'directory', data: { course_id: '123', nodes: Array.from({ length: 201 },
         (_, i) => ({ id: String(i), position: i + 1, title: 'Unit' })) } });
-    assert.deepEqual(sent.map(body => body.nodes.length), [200, 1]);
+    assert.deepEqual(sent.map(body => body.nodes.length), [201]);
     const message = { kind: 'exercise', hash: await fingerprint(frame.href), data: {
         template: 'et', questions: Array.from({ length: 101 }, (_, i) => ({ ...sample.page.questions[0], id: String(i) })),
     } };
     assert.equal(await run(1, { kind: 'check', hash: message.hash }), false);
     await run(1, message);
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 1);
     hash = message.hash;
     assert.equal(await run(1, { kind: 'check', hash }), true);
     await run(1, message);
-    assert.deepEqual(sent.slice(2).map(body => body.page.questions.length), [100, 1]);
+    assert.deepEqual(sent.slice(1).map(body => body.page.questions.length), [101]);
+    await run(1, {...message, data:{template:'et',questions:Array(301).fill(sample.page.questions[0])}});
+    await run(1, {...message, data:{template:'et',questions:[{context:'字'.repeat(350000)}]}});
+    assert.equal(sent.length, 2);
 });

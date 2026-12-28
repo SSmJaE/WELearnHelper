@@ -12,6 +12,7 @@ export function sender(base: string) {
     return async (batch: Catalog) => {
         if (!target || inflight >= 4) return;
         const body = JSON.stringify(batch);
+        if (new TextEncoder().encode(body).length > 1000000) return;
         const key = await fingerprint(body);
         if ((seen.get(key) || 0) > Date.now() || inflight >= 4) return;
         if (seen.size >= 256) seen.delete(seen.keys().next().value);

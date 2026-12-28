@@ -14,8 +14,8 @@ function worker() {
             if (source.frameId === 0 && hostCourse(url) && message.kind === 'directory') {
                 const { course_id, nodes, title } = message.data;
                 if (course_id !== hostCourse(url)) return;
-                for (let i = 0; i < nodes.length; i += 200)
-                    await send({ course_id, title, nodes: nodes.slice(i, i + 200) });
+                // Each message describes one revision. Splitting here creates false versions.
+                if (nodes.length && nodes.length <= 1000) await send({ course_id, title, nodes });
             } else if (source.frameId && exerciseRoute(url) && (message.kind === 'check' || message.kind === 'exercise')) {
                 const hash = await fingerprint(url.href);
                 if (message.hash !== hash) return;
@@ -25,12 +25,11 @@ function worker() {
                 }
                 const { template, questions } = message.data;
                 if (template !== exerciseRoute(url)) return;
-                for (let i = 0; i < questions.length; i += 100) {
-                    const host = await chrome.tabs.sendMessage(tab!, 'active', { frameId: 0 });
-                    if (!host || host.hash !== hash) return;
-                    const { course_id, node } = host;
-                    await send({ course_id, page: { id: node, node, template, questions: questions.slice(i, i + 100) } });
-                }
+                if (!questions.length || questions.length > 300) return;
+                const host = await chrome.tabs.sendMessage(tab!, 'active', { frameId: 0 });
+                if (!host || host.hash !== hash) return;
+                const { course_id, node } = host;
+                await send({ course_id, page: { id: node, node, template, questions } });
             }
         }
         void handle().then(result => reply(result === true), () => reply(false));
