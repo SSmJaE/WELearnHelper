@@ -48,6 +48,9 @@ const manifest = {
 };
 
 function modules(window, mocks, globals = {}) {
+    // The offline reference exporter must never initialize an analytics transport.
+    mocks = { './telemetry': { record() {} }, '@utils/setting/writing': { writingBody: async () => ({}) },
+        '@utils/setting/answer-permissions': {}, ...mocks };
     const cache = new Map();
     const load = (name, dir = base) => {
         if (Object.hasOwn(mocks, name)) return mocks[name];
@@ -82,6 +85,7 @@ async function capture(fixture, options = {}) {
     } };
     const solve = async () => ({ filled: 0, unresolved: [] });
     const mocks = {
+        '@api/telemetry': { record() {}, position: () => ({}) },
         '@utils/polyfill/request': { default: request }, '@src/store': { store: { userSettings: {} } },
         '@/src/utils/logger': { default: { debug() {} } }, '@src/utils': {},
         './activity': { acquireActivity: () => () => {}, activityBusy: () => false, navigationPending: () => false },

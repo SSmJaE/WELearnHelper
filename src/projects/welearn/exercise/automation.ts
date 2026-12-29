@@ -13,6 +13,8 @@ import { prepareWriting, parseWriting, writingSubmissionEvidence, writingContext
 import { submissionRecovery, recoveryOutcome } from './submission-recovery';
 import type { SubmissionRecoveryState } from './submission-recovery';
 import { courseReferences } from './references';
+import { position, record } from '@api/telemetry';
+import { exercisePage, courseKind, observeAnswers, observeSolved } from './metrics';
 
 export interface ExerciseQuestion {
     id: string;
@@ -26,19 +28,31 @@ export interface CourseReference {
     answer: string;
     kind: string;
 }
-export type AnswerProvider = ((question: ExerciseQuestion, signal?: AbortSignal) => Promise<string | undefined>) & {
+/** Display events travel beside an existing request. They never supply or authorize an answer. */
+export interface AnswerStage {
+    phase: 'querying' | 'queued' | 'generating' | 'error' | 'missing' | 'ready';
+    notice?: string;
+    source?: string;
+    version?: string;
+    key?: string;
+    pageKey?: string;
+}
+export type Progress = (stage: AnswerStage) => void;
+export type ExerciseDisplay = (answers: Answer[], page: string, signal?: AbortSignal) =>
+    (answer: Answer, stage: AnswerStage | 'returned' | 'filled') => void;
+export type AnswerProvider = ((question: ExerciseQuestion, signal?: AbortSignal, report?: Progress) => Promise<string | undefined>) & {
     collect?: (references: CourseReference[], signal?: AbortSignal) => Promise<void>;
 };
 
 /** Even a provider which ignores AbortSignal must not hold a stopped page run open. */
-export function requestAnswer(provider: AnswerProvider, question: ExerciseQuestion, signal?: AbortSignal): Promise<string | undefined> {
+export function requestAnswer(provider: AnswerProvider, question: ExerciseQuestion, signal?: AbortSignal, report?: Progress): Promise<string | undefined> {
     check(signal);
     return new Promise((resolve, reject) => {
         const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); };
         const cancel = () => { finish(); reject(new Error('Exercise run cancelled')); };
         const timer = setTimeout(() => { finish(); reject(new Error('Answer provider timed out')); }, 60000);
         signal?.addEventListener('abort', cancel, { once: true });
-        Promise.resolve().then(() => { check(signal); return provider(question, signal); }).then(value => {
+        Promise.resolve().then(() => { check(signal); return provider(question, signal, report); }).then(value => {
             finish();
             if (signal?.aborted) reject(new Error('Exercise run cancelled'));
             else resolve(value);
@@ -46,6 +60,7 @@ export function requestAnswer(provider: AnswerProvider, question: ExerciseQuesti
     });
 }
 export interface RunOptions {
+    display?: ExerciseDisplay;
     submit?: boolean;
     confirmCourseSubmission?: boolean;
     answerProvider?: AnswerProvider;
@@ -707,10 +722,13 @@ export async function runExercisePage(options: RunOptions = {}) {
         let totalTestAnswers = 0;
         for (let screen = 0; ; screen++) {
             const { kind, answers: parsed, recordingRequired, upload } = await readExercise(options.signal);
+            const scope = exercisePage();
+            if (!options.testAnswers) observeAnswers(scope, courseKind(kind), parsed, screen);
             // Some courses preload all screens; others create new controls after Next.
             // Reused controls with a changed question or source answer must be filled again.
             const sources = new Map(parsed.map(answer => [answer, answer.text]));
             const answers = parsed.filter(answer => !answer.element || written.get(answer.element) !== answerSignature(answer, answer.text));
+            const display = !options.testAnswers && options.display ? options.display(answers, page, options.signal) : undefined;
             if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest) {
                 const references = courseReferences(answers, kind, page);
                 if (references.length) {
@@ -736,11 +754,15 @@ export async function runExercisePage(options: RunOptions = {}) {
                     continue;
                 }
                 const question = questionForAnswer(answer, page);
+                if (!options.testAnswers) record(position(position(scope, screen), parsed.indexOf(answer)),
+                    'parse', question.context.trim() ? 'ok' : 'no_prompt', courseKind(kind));
                 if (!question.context.trim()) continue; // Ambiguous parsing must not spend a model request.
                 assertPrepared?.();
-                const result = await requestAnswer(options.answerProvider, question, options.signal);
+                const result = await requestAnswer(options.answerProvider, question, options.signal,
+                    display && (stage => display(answer, stage)));
                 assertPrepared?.();
                 if (result?.trim()) answer.text = result.trim();
+                display?.(answer, 'returned');
             }
             check(options.signal);
             if (location.href !== page) throw new Error('Course changed during answer preparation');
@@ -748,8 +770,10 @@ export async function runExercisePage(options: RunOptions = {}) {
             const solved = kind === 'ET' ? await solveEt(answers, options.signal) : kind === 'DATA_SOLUTION' ? await solveDataSolution(answers, options.signal) : kind === 'MANIFEST' ? await solveManifest(answers, options.signal) : { filled: 0, unresolved: [] };
             check(options.signal);
             if (location.href !== page) throw new Error('Course changed during answer entry');
+            if (!options.testAnswers) observeSolved(scope, courseKind(kind), parsed, solved.unresolved, screen, answers);
             for (const answer of answers) {
                 if (answer.element && !solved.unresolved.includes(answer)) written.set(answer.element, answerSignature(answer, sources.get(answer)!));
+                if (!solved.unresolved.includes(answer)) display?.(answer, 'filled');
             }
             totalFilled += solved.filled;
             totalTestAnswers += testAnswersUsed;
