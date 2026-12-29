@@ -8,4 +8,5 @@
 *.yml text eol=lf
 *.html text eol=lf
 *.css text eol=lf
+src/views/V9/THIRD-PARTY.txt text eol=lf
 *.png binary
