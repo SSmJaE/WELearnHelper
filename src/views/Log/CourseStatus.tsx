@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Icon } from '../V9/Art';
+import { finale, play, pop, shake } from '../V9/Motion';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { store } from '../../store';
 import { pageWindow } from '../../projects/welearn/exercise/controls';
 import type { CourseAnswerRequest, CoursePanelState } from '../../projects/welearn/exercise/course-runner';
-import Button from '../components/Button';
-import { classifyIssue, downloadDiagnostic } from '../../projects/welearn/exercise/diagnostics';
+import Button from '../V9/Action';
+import { classifyIssue } from '../../projects/welearn/exercise/diagnostics';
 
 function MissingAnswers({ request, busy }: { request: CourseAnswerRequest; busy: boolean }) {
     const [answers, setAnswers] = useState<string[]>(() => request.answers || request.questions.map(() => ''));
@@ -31,14 +33,66 @@ function MissingAnswers({ request, busy }: { request: CourseAnswerRequest; busy:
     </fieldset>;
 }
 
-export function CourseStatus({ visible }: { visible: boolean }) {
+export function useCourseState(enabled = true) {
     const [state, setState] = useState<CoursePanelState>();
-    const [recoveryError, setRecoveryError] = useState('');
     useEffect(() => {
-        if (!visible) return;
+        if (!enabled) return;
         const runner = (pageWindow as any).WELearnExercise;
         return runner?.subscribeCourseState?.(setState);
-    }, [visible]);
+    }, [enabled]);
+    return state;
+}
+
+// Derive the strip only from observed results. When attaching partway through a
+// run, earlier pages have no known order and stay neutral.
+function CourseProgress({ state, active }: { state: CoursePanelState; active: boolean }) {
+    const strip = useRef<HTMLDivElement>(null);
+    const last = useRef<CoursePanelState>();
+    const [marks, setMarks] = useState<string[]>([]);
+    const limit = Math.max(1, Math.min(24, store.userSettings.courseRunMaxPages || 10));
+    const count = Math.min(24, Math.max(limit, state.processed + Number(active)));
+    const offset = Math.max(0, state.processed + Number(active) - count);
+    useLayoutEffect(() => {
+        const previous = last.current;
+        last.current = state;
+        if (!previous || !state.processed || state.processed < previous.processed) setMarks([]);
+        else if (previous.processed !== state.processed) {
+            const mark = state.submitted > previous.submitted ? 'pass8' : state.pending > previous.pending ? 'skip8' : 'hold8';
+            setMarks(history => state.processed === previous.processed + 1 ? [...history,mark].slice(-24) : []);
+            pop(strip.current?.children[state.processed - offset - 1] || null);
+        }
+        if (previous && previous.status !== state.status && strip.current) {
+            if (state.status === 'finished' && !state.pending && state.processed) finale(strip.current.parentElement!, 'round',185);
+            if (state.status === 'error') shake(strip.current);
+        }
+    }, [state,offset]);
+    if (!active && !state.processed && !state.canContinue) return null;
+    return <div className="runbar8" ref={strip} aria-hidden="true">
+        {Array.from({length:count}, (_, i) => {
+            const index = offset + i;
+            const mark = index < state.processed ? marks[marks.length - state.processed + index] || 'hold8'
+                : index === state.processed ? active ? 'this8' : state.canContinue ? 'hold8' : '' : '';
+            return <i key={index} className={mark}/>;
+        })}
+    </div>;
+}
+
+function CourseIcon({active}:{active:boolean}) {
+    const icon = useRef<HTMLSpanElement>(null);
+    const last = useRef(active);
+    useLayoutEffect(() => {
+        if (last.current === active) return;
+        last.current = active;
+        play(icon.current?.querySelector('svg'),[{rotate:active?'90deg':'-90deg',scale:'.3'},
+            {rotate:'0deg',scale:'1'}],243);
+    },[active]);
+    return <span ref={icon} aria-hidden="true"><Icon name={active?'stop':'play'} size={14}/></span>;
+}
+
+export function CourseStatus({ state: supplied, visible }: { state?: CoursePanelState; visible?: boolean }) {
+    const legacy = useCourseState(visible === true);
+    const state = supplied ?? legacy;
+    const [recoveryError, setRecoveryError] = useState('');
     if (!state) return null;
     const active = state.status === 'running' || state.status === 'navigating';
     const outstanding = state.outstanding || [];
@@ -81,12 +135,19 @@ export function CourseStatus({ visible }: { visible: boolean }) {
         maxPages: store.userSettings.courseRunMaxPages,
         skipMobileOnly: store.userSettings.courseRunSkipMobile === true,
     });
-    return <section aria-label="连续练习状态" style={{ padding: 8, borderTop: '1px solid #bbb', fontSize: 14, lineHeight: '22px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <strong>连续练习</strong>
-            <Button onClick={control}>{state.status === 'navigating' ? '停止切页' : active ? '停止练习' : state.canContinue ? '继续下一页' : '开始练习'}</Button>
+    return <section className="session" aria-label="连续练习状态">
+        <div className="sessionLine">
+            <div><strong>连续练习</strong>
+                {state.status !== 'idle' && <span className="coursePhase9">{labels[state.status]}</span>}
+                {state.status !== 'idle' && <div role="status" className="courseCounts9" aria-label={labels[state.status]}>
+                    <span>已处理 <b>{state.processed}</b> 页</span><span>已提交 {state.submitted} 页</span><span>待完成 {state.pending} 页</span>
+                </div>}
+                {state.status === 'idle' && <div className="small">从本页开始，答完后自动提交并翻页。</div>}
+            </div>
+            <Button onClick={control} className={(active ? 'btn' : 'primary') + ' move playControl8'}>
+                <CourseIcon active={active}/>{state.status === 'navigating' ? '停止切页' : active ? '停止练习' : state.canContinue ? '继续下一页' : '开始练习'}</Button>
         </div>
-        <div role="status">{labels[state.status]} · 已处理 {state.processed} 页 · 已提交 {state.submitted} 页 · 待完成 {state.pending} 页</div>
+        <CourseProgress state={state} active={active}/>
         {!active && !recovery && state.lastStatus && reasons[state.lastStatus] && <div>{reasons[state.lastStatus]}</div>}
         {recovery && <div aria-label="提交状态" role="status">
             {recovery.state === 'blocked' ? recoveryLabels[recovery.reason || 'uncertain']
@@ -94,7 +155,7 @@ export function CourseStatus({ visible }: { visible: boolean }) {
             <Button disabled={active} onClick={() => recover()}>检查提交记录</Button>
             {recovery.state === 'blocked' && recovery.attemptId && <Button disabled={active} onClick={() => recover(recovery.attemptId)}>已确认未提交，允许下次重试</Button>}
         </div>}
-        {!recovery && !active && <Button onClick={() => recover()}>检查提交记录</Button>}
+        {!recovery && !active && state.status !== 'idle' && <Button onClick={() => recover()}>检查提交记录</Button>}
         {recoveryError && <div role="alert">{recoveryError}</div>}
         {!active && state.canContinue && <div>可从下一页继续练习。</div>}
         {state.error && !recovery && <div role="alert" style={{ color: '#a12622', overflowWrap: 'anywhere' }}>
@@ -103,10 +164,12 @@ export function CourseStatus({ visible }: { visible: boolean }) {
                 : issue.category === 'network' ? '页面加载失败，请检查网络后重试。'
                 : '练习已停止，请检查当前页面。'}
         </div>}
-        <Button onClick={() => downloadDiagnostic(state)}>导出排查信息</Button>
-        <div style={{fontSize:12,color:'#555'}}>导出助手版本、当前步骤和页面结构，不含题目、作答或账号。</div>
         {state.answerRequest && <MissingAnswers key={state.answerRequest.id} request={state.answerRequest} busy={active} />}
-        {outstanding.length > 0 && <details aria-label="课程会话待办" style={{ marginTop: 6 }}>
+        {outstanding.length > 0 && <details aria-label="课程会话待办" style={{ marginTop: 6 }}
+            onToggle={e => {
+                if (e.currentTarget.open)
+                    play(e.currentTarget.querySelector('ol,ul'),[{opacity:.1,translate:'0 -8px'},{opacity:1,translate:'0 0'}],253);
+            }}>
             <summary>本次课程会话仍有 {outstanding.length} 页待完成</summary>
             <ul style={{ margin: '4px 0', paddingLeft: 20, maxHeight: 150, overflowY: 'auto', overflowWrap: 'anywhere' }}>
                 {outstanding.map(page => <li key={page.page}>
@@ -116,6 +179,5 @@ export function CourseStatus({ visible }: { visible: boolean }) {
             </ul>
             <div style={{ color: '#555', fontSize: 12 }}>{store.userSettings.autoSolve && '打开练习时会自动答题。'}补做完成后会从待办中移除。刷新或关闭课程页会清空待办。</div>
         </details>}
-        <div style={{ color: '#555', fontSize: 12 }}>将从当前页开始答题，答完后自动提交并翻页。答不出的题会跳过，未完成的页面留在待办里。</div>
     </section>;
 }

@@ -1,9 +1,7 @@
 import { css, Global, Theme, ThemeProvider } from "@emotion/react";
 
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { ConfigPanel } from "./Config";
-import { FloatingBall } from "./Floating";
-import { LogPanel } from "./Log";
+import { Assistant } from "./V9";
 
 export const theme: Theme = {
     colors: {
@@ -32,21 +30,19 @@ export default function App() {
                 styles={css`
                     #eocs-helper {
                         all: initial;
-                        font-family: 华文新魏 !important;
-                        line-height: normal !important;
-                        /* 页面可能很长，所以这里使用 fixed 定位 */
                         position: fixed;
                         top: 0;
                         left: 0;
-                        z-index: 99;
+                        z-index: 2147483600;
+                        width: 0;
+                        height: 0;
+                        isolation: isolate;
                     }
                 `}
             ></Global>
             <ThemeProvider theme={theme}>
                 <ErrorBoundary>
-                    <LogPanel />
-                    <ConfigPanel />
-                    <FloatingBall />
+                    <Assistant />
                 </ErrorBoundary>
             </ThemeProvider>
         </>

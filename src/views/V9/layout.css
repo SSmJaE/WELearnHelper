@@ -1,0 +1,195 @@
+/* The lesson may include Bootstrap or broad element rules. Keep all overrides inside the helper. */
+#eocs-helper .wl9 {
+    --pane:378px;
+    --sh:0 10px 27px #204a6b13,0 2px 4px #234e7108;
+    --ink2:#31526e;
+    font-size:14px;
+    text-align:left;
+    letter-spacing:normal;
+    direction:ltr;
+}
+#eocs-helper .wl9 :is(button, input, textarea, select) {
+    min-width:0;
+    text-transform:none;
+    float:none;
+    text-indent:0;
+    margin:0;
+    text-shadow:none;
+    white-space:normal;
+}
+#eocs-helper .wl9 button { font-family:inherit; }
+#eocs-helper .wl9 :is(button,a) { touch-action:manipulation; }
+#eocs-helper .wl9 #mini { touch-action:none; }
+#eocs-helper .wl9 :is(.actions,.launchRow,.sessionLine) button { white-space:nowrap; flex-shrink:0; }
+#eocs-helper .wl9 .row { margin:0; float:none; box-shadow:none; }
+#eocs-helper .wl9 .row:not(.is-picked):before { display:none; }
+#eocs-helper .wl9 .row.is-picked:before { display:block; }
+#eocs-helper .wl9 #log-panel-log-container .row + .row:not(.is-picked) { border-top:1px solid #edf2f7; }
+#eocs-helper .wl9 .head h2 { min-width:0; padding:0; }
+#eocs-helper .wl9 .wordmark { max-width:100%; }
+#eocs-helper .wl9 .sessionArea { overflow:auto; max-height:33%; min-height:0; overscroll-behavior:contain; scrollbar-width:thin; }
+#eocs-helper .wl9 .sessionArea.welcome { max-height:none; flex:1 1 auto; }
+#eocs-helper .wl9 .session {
+    padding:9px 15px; color:var(--ink); border-top:1px solid var(--line); line-height:1.58;
+    font-size:13px; overflow-wrap:anywhere;
+}
+#eocs-helper .wl9 .sessionLine { display:flex; gap:10px; justify-content:space-between; align-items:center; }
+#eocs-helper .wl9 .sessionLine strong { font-size:15px; color:var(--navy); }
+#eocs-helper .wl9 .session .btn { padding:5px 9px; }
+#eocs-helper .wl9 .session summary { cursor:pointer; color:var(--blue); }
+#eocs-helper .wl9 .session .coursePhase9 {margin-left:10px;color:var(--blue);font-size:13px}
+#eocs-helper .wl9 .session .courseCounts9 {display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:4px;font-variant-numeric:tabular-nums}
+#eocs-helper .wl9 .session .courseCounts9 span {white-space:nowrap}
+#eocs-helper .wl9 .session .small { margin-top:2px; }
+#eocs-helper .wl9 .session [role=alert],#eocs-helper .wl9 .attention { color:#ac3b36; line-height:1.5; }
+#eocs-helper .wl9 .session :is(legend,fieldset) { font:inherit; width:auto; color:inherit; }
+#eocs-helper .wl9 .session textarea { background:white; border:1px solid #b9d4e7; }
+#eocs-helper .wl9 .actions.again { padding-block:6px; }
+#eocs-helper .wl9 .launchRow { overflow-wrap:anywhere; }
+#eocs-helper .wl9 .launchRow p { white-space:normal; }
+#eocs-helper .wl9 #popup .actions { flex-wrap:wrap; gap:6px; }
+#eocs-helper .wl9 .popword span { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; }
+#eocs-helper .wl9 #popup .context { max-height:24vh; overflow:auto; }
+/* The reading pane grows independently of the answer list. Only the body scrolls. */
+#eocs-helper .wl9 #answerRows .word {letter-spacing:-.24px;font-family:"Segoe UI",var(--cn)}
+#eocs-helper .wl9 #popup .pophead .small {font-family:"Segoe UI",var(--cn)}
+#eocs-helper .wl9 #popup .popword.long {font-family:"Segoe UI",var(--cn)}
+#eocs-helper .wl9 #popup.reading9 {width:528px;max-height:min(640px,calc(100dvh - 18px));overflow:auto}
+#eocs-helper .wl9 #popup.reading9 .pophead {padding:12px 19px;gap:12px}
+#eocs-helper .wl9 #popup .wordCount {font:580 15px var(--digit),var(--cn);color:#186f77;white-space:nowrap}
+#eocs-helper .wl9 #popup .prompt9 {display:block;border-block:1px solid #e3eef6;background:#f7fbfe;flex:none}
+#eocs-helper .wl9 #popup .prompt9 summary {display:list-item;padding:8px 19px;font:500 14px/1.5 "Segoe UI",var(--cn);color:#30618a;cursor:pointer}
+#eocs-helper .wl9 #popup .prompt9 summary:hover {background:#edf6fc}
+#eocs-helper .wl9 #popup .prompt9 .context {margin:0 19px 11px;font:16px/1.48 "Segoe UI",var(--cn);user-select:text;white-space:pre-wrap;overflow-wrap:anywhere}
+#eocs-helper .wl9 #popup.reading9 .popword.long {flex:0 1 auto;min-height:68px;padding:14px 23px 18px;overscroll-behavior:contain;font:400 17px/1.58 "Segoe UI",var(--cn);color:#1c384f;scrollbar-color:#a2bfd2 transparent}
+#eocs-helper .wl9 #popup.reading9 .popword.long:focus-visible {outline:1px solid #b3d7ec;outline-offset:-3px}
+#eocs-helper .wl9 #popup .draftNav {display:flex;gap:12px;align-items:center;flex:none;border-top:1px solid var(--line);background:#f6fafc;padding:8px 16px;font:13px "Segoe UI",var(--cn);color:#59748c}
+#eocs-helper .wl9 #popup .draftNav .switchDraft {color:var(--blue);font-size:14px;padding:4px}
+#eocs-helper .wl9 #popup .draftNav .switchDraft:hover {background:#dfedfa}
+#eocs-helper .wl9 #popup .draftNav .reviseDraft {margin-left:auto}
+#eocs-helper .wl9 #popup .draftNav .reviseDraft[aria-disabled=true] {cursor:default}
+#eocs-helper .wl9 #popup.reading9 .actions {padding:10px 14px}
+@media(max-width:540px){
+    #eocs-helper .wl9 #popup.reading9 .popword.long {padding:12px 16px;font-size:16px}
+    #eocs-helper .wl9 #popup.reading9 .actions {padding:8px}
+}
+
+#eocs-helper .wl9 #partMenu { width:min(296px,calc(100vw - 16px)); }
+#eocs-helper .wl9 #partMenu button { display:flex; align-items:center; gap:10px; }
+#eocs-helper .wl9 #partMenu button small { margin-left:auto; white-space:nowrap; }
+#eocs-helper .wl9 #chapterPicker b,#eocs-helper .wl9 .filters .segment button {
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+#eocs-helper .wl9 #answerRows { flex:1 1 auto; }
+#eocs-helper .wl9 #right.listMode { height:auto; }
+#eocs-helper .wl9 #right.listMode .sessionArea { max-height:calc(var(--limit,558px) * .36); }
+#eocs-helper .wl9 #right.listMode .sessionArea:empty { display:none; }
+#eocs-helper .wl9 #right.listMode .list { min-height:min(65px,12vh); }
+#eocs-helper .wl9 #right.listMode .list #log-panel-log-container { padding-bottom:3px; }
+#eocs-helper .wl9 #right .rails:has(i:nth-child(120)) { gap:0; }
+#eocs-helper .wl9 .rails:has(i:nth-child(90)) i.divide { margin-left:1px; }
+#eocs-helper .wl9 .row .word.typing { justify-self:start; max-width:100%; }
+#eocs-helper .wl9 .auxbody :is(textarea,select) {
+    margin-top:6px; padding:8px 10px; color:var(--navy); font-family:"Segoe UI",var(--cn);
+    background:#f8fbfe; border:1px solid #c6d8e9; border-radius:6px; line-height:1.5;
+    transition:background-color .2s,box-shadow .2s,border-color .2s;
+}
+#eocs-helper .wl9 .auxbody :is(textarea,select):focus {
+    background-color:white; outline:0; border-color:#3786c3; box-shadow:0 0 0 3px #2e8ed31a;
+}
+#eocs-helper .wl9 .auxbody textarea { min-height:97px; resize:vertical; }
+#eocs-helper .wl9 .auxbody select {
+    appearance:none; cursor:pointer; padding-right:28px;
+    background-image:linear-gradient(45deg,transparent 50%,#46799f 50%),linear-gradient(135deg,#46799f 50%,transparent 50%);
+    background-repeat:no-repeat; background-size:5px 5px; background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%;
+}
+#eocs-helper .wl9 .auxbody .receipt { display:flex; align-items:center; gap:9px; color:var(--teal); }
+#eocs-helper .wl9 .receipt .btn { margin-left:auto; }
+#eocs-helper .wl9 #toast { max-width:calc(100vw - 14px); overflow-wrap:anywhere; }
+
+#eocs-helper .wl9 .read-main { position:relative; }
+
+
+
+
+#eocs-helper .wl9[data-fx=simple] :is(.row,.head,.instrument,.row *,#aux *) { animation-duration:.14s; animation-iteration-count:1; }
+#eocs-helper .wl9[data-fx=off] *,#eocs-helper .wl9[data-fx=off] *::before,#eocs-helper .wl9[data-fx=off] *::after {
+    animation:none!important; transition:none!important;
+}
+@keyframes wl9-turn { from { opacity:.22; translate:0 5px; } }
+
+@keyframes wl9-pop { from { opacity:.4; scale:.9; translate:0 4px; } }
+@media (max-width:1140px) { #eocs-helper .wl9 { --pane:350px; } }
+@media (max-width:960px) { #eocs-helper .wl9 { --pane:332px; } }
+@media (max-width:375px) {
+    #eocs-helper .wl9 .head { padding-inline:10px; gap:2px; }
+    #eocs-helper .wl9 .preface { font-size:13px; }
+    #eocs-helper .wl9 .sessionLine { flex-wrap:wrap; }
+}
+
+
+/* Dynamic effects are scoped to the helper; the lesson never gets helper attributes. */
+#eocs-helper .wl9 .blot8,#eocs-helper .wl9 .glow8,#eocs-helper .wl9 .particle8,#eocs-helper .wl9 .rip8,#eocs-helper .wl9 .inkComet8,#eocs-helper .wl9 .curtain8,#eocs-helper .wl9 .trail8,#eocs-helper .wl9 .streak8,#eocs-helper .wl9 .flight8,#eocs-helper .wl9 .flick8,#eocs-helper .wl9 .inkStroke8,#eocs-helper .wl9 .success8{position:absolute;display:block;pointer-events:none;user-select:none}
+#eocs-helper .wl9 .blot8,#eocs-helper .wl9 .glow8{inset:0;border-radius:inherit;z-index:-1}
+#eocs-helper .wl9 .blot8{overflow:hidden}
+#eocs-helper .wl9 .blot8 i{position:absolute;display:block;width:140%;aspect-ratio:1;left:var(--px);top:var(--py);background:var(--ink);border-radius:50%;translate:-50% -50%}
+#eocs-helper .wl9 .glow8{background:linear-gradient(102deg,transparent,#ffda7fb5 25%,#fffcdf 45%,#fff2c4 70%,transparent);box-shadow:inset 3px 0 0 #e19c24}
+#eocs-helper .wl9 .particle8{left:0;top:0;width:var(--size);height:var(--size);background:var(--ink);border-radius:1px;z-index:4;transform-origin:center}
+#eocs-helper .wl9 .particle8.dust8{border-radius:50%}
+#eocs-helper .wl9 .particle8.star8{clip-path:polygon(50% 0%,61% 32%,72% 42%,100% 50%,70% 59%,61% 68%,50% 100%,39% 67%,30% 59%,0% 50%,31% 39%,40% 29%)}
+#eocs-helper .wl9 .rip8{width:38px;height:38px;border-radius:50%;border:1.8px solid var(--ink);box-shadow:0 0 9px #4dbdb658;z-index:2}
+#eocs-helper .wl9 .streak8{bottom:0;left:0;height:2px;width:100%;background:linear-gradient(90deg,transparent,var(--ink) 56%,transparent);transform-origin:left}
+#eocs-helper .wl9 .inkComet8{width:17px;height:17px;color:#cc7b08;filter:drop-shadow(0 0 4px #ffb83280);z-index:3}
+#eocs-helper .wl9 #fxLayer8{position:fixed;pointer-events:none;inset:0;z-index:82;overflow:hidden;contain:layout paint;isolation:isolate}
+#eocs-helper .wl9 #answerRows {position:relative;overflow-x:hidden}
+#eocs-helper .wl9 :is(.flight8,.inkComet8,.ghostDigit8) {font-style:normal}
+#eocs-helper .wl9 .inkComet8 {font-size:21px;line-height:18px}
+#eocs-helper .wl9 :is(.twin9,.landing9,.miniPulse9) {position:absolute;pointer-events:none;border-radius:6px;display:block}
+#eocs-helper .wl9 .twin9 {isolation:isolate;opacity:.55}
+#eocs-helper .wl9 .landWash9 {position:absolute;display:block;pointer-events:none;background:#34c2b533;border-radius:5px}
+#eocs-helper .wl9 .penSweep8 {position:absolute;display:block;height:2px;background:#149e90;bottom:-1px;left:0;right:0;transform-origin:left;pointer-events:none}
+#eocs-helper .wl9 .landing9 {background:#2bdba013;box-shadow:inset 0 0 0 1px #19ae8d55}
+#eocs-helper .wl9 .miniPulse9 {inset:0;box-shadow:inset 0 0 0 1.4px #1ba198,inset 0 0 20px #1ba19833}
+#eocs-helper .wl9 .flight8 {top:0;left:0;translate:-50% -50%;line-height:1.2;display:flex}
+#eocs-helper .wl9 #fxLayer8:empty {display:none}
+#eocs-helper .wl9 .opening9 .leafTitle8 {font:25px var(--inscription,var(--cn));letter-spacing:.085em}
+#eocs-helper .wl9 #popup .actions .copy9 {min-width:89px}
+#eocs-helper .wl9 .copy9[aria-disabled=true] {cursor:default}
+#eocs-helper .wl9 .tinyN {white-space:nowrap}
+#eocs-helper .wl9 .playControl8 > span,#eocs-helper .wl9 #popup .reviseDraft {display:inline-flex;gap:4px;align-items:center}
+#eocs-helper .wl9 #popup .reviseDraft svg {flex:none}
+#eocs-helper .wl9 .row.preview:not(.is-picked) .word {font-weight:inherit}
+#eocs-helper .wl9 .courseCounts9 b {display:inline-block;font-weight:inherit}
+#eocs-helper .wl9 #mini .n {display:inline-block}
+#eocs-helper .wl9[data-breath=off] #dock #mini::before,#eocs-helper .wl9[data-breath=off] #dock #mini::after {animation:none;opacity:0}
+#eocs-helper .wl9[data-fx=full] :is(.primary,.btn,.soft,.filters button):not(:disabled):active {scale:.95;transition:scale .08s}
+#eocs-helper .wl9[data-fx=full] :is(.primary,.btn,.soft,.filters button):not(:active) {transition:translate .2s cubic-bezier(.18,.76,.25,1.3),scale .22s cubic-bezier(.2,1.55,.4,1),color .14s,background-color .14s,box-shadow .14s,border-color .14s}
+@media(hover:hover) {
+    #eocs-helper .wl9[data-fx=full] :is(.primary,.btn,.soft):not(:disabled):not(:active):is(:hover,:focus-visible) {translate:0 -1px;box-shadow:0 2px 6px #165c9224}
+    #eocs-helper .wl9[data-fx=full] .copyInk8 rect {transition:translate .22s ease}
+    #eocs-helper .wl9[data-fx=full] .copy9:hover rect:first-child {translate:-1px -1px}
+    #eocs-helper .wl9[data-fx=full] .copy9:hover rect:last-child {translate:1px 1px}
+    #eocs-helper .wl9[data-fx=full] .stop8 svg {transition:scale .24s cubic-bezier(.21,.9,.2,1.65)}
+    #eocs-helper .wl9[data-fx=full] .stop8:hover svg {scale:1.24}
+}
+#eocs-helper .wl9 #popup .actions .primary:hover {box-shadow:0 2px 6px #205e8838}
+#eocs-helper .wl9 .filters .segment button:not([aria-pressed=true]):hover {background-color:#e0edf6;color:#1068a7}
+#eocs-helper .wl9 #prefs .demoPage .specCurrent {isolation:isolate;position:relative}
+#eocs-helper .wl9 #prefs .demoPage .specCurrent .specWord {width:max-content;justify-self:start}
+#eocs-helper .wl9 #prefs .demoPage .flyingWord {font-style:normal}
+#eocs-helper .wl9 #prefs .winhead .icon:hover {background:#e8f2f9;color:#174f74}
+#eocs-helper .wl9 #right .row.waiting8 .placeholder {animation:none}
+#eocs-helper .wl9 #right .row.waiting8 {background:transparent}
+#eocs-helper .wl9 #right .row .word {min-width:0}
+#eocs-helper .wl9 #dock #right .runbar8 i {min-width:1px}
+#eocs-helper .wl9 #dock #right .runbar8 {gap:3px}
+#eocs-helper .wl9 #right .session {position:relative}
+#eocs-helper .wl9[data-fx="full"] #right .runbar8 i {transition:background-color .35s}
+#eocs-helper .wl9[data-fx=full] #right .session details[open] ul {animation:wl9-turn .25s ease-out}
+@media(max-width:350px) {
+    #eocs-helper .wl9 #popup .actions .copy9 {min-width:72px}
+    #eocs-helper .wl9 #popup .actions .copyInk8 {display:none}
+}
+#eocs-helper .wl9[data-fx=off] #dock .head .instrument svg * {transform:none!important}
+#eocs-helper .wl9[data-fx=off] :is(.primary,.btn,.soft,.filters button):active {scale:1!important}
+#eocs-helper .wl9[data-fx=off] #mini::before,#eocs-helper .wl9[data-fx=off] #mini::after {opacity:0!important}
