@@ -3,6 +3,7 @@
     --pane:378px;
     --sh:0 10px 27px #204a6b13,0 2px 4px #234e7108;
     --ink2:#31526e;
+    --answer-latin:Constantia,Georgia,"Times New Roman",var(--cn);
     font-size:14px;
     text-align:left;
     letter-spacing:normal;
@@ -51,9 +52,13 @@
 #eocs-helper .wl9 .popword span { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; }
 #eocs-helper .wl9 #popup .context { max-height:24vh; overflow:auto; }
 /* The reading pane grows independently of the answer list. Only the body scrolls. */
-#eocs-helper .wl9 #answerRows .word {letter-spacing:-.24px;font-family:"Segoe UI",var(--cn)}
+#eocs-helper .wl9 #answerRows .word.typing,
+#eocs-helper .wl9 #popup .popword > span,
+#eocs-helper .wl9 #prefs .demoPage :is(.specWord,.inkField b,.flyingWord) {
+    font-family:var(--answer-latin);
+    letter-spacing:normal;
+}
 #eocs-helper .wl9 #popup .pophead .small {font-family:"Segoe UI",var(--cn)}
-#eocs-helper .wl9 #popup .popword.long {font-family:"Segoe UI",var(--cn)}
 #eocs-helper .wl9 #popup.reading9 {width:528px;max-height:min(640px,calc(100dvh - 18px));overflow:auto}
 #eocs-helper .wl9 #popup.reading9 .pophead {padding:12px 19px;gap:12px}
 #eocs-helper .wl9 #popup .wordCount {font:580 15px var(--digit),var(--cn);color:#186f77;white-space:nowrap}
@@ -61,7 +66,7 @@
 #eocs-helper .wl9 #popup .prompt9 summary {display:list-item;padding:8px 19px;font:500 14px/1.5 "Segoe UI",var(--cn);color:#30618a;cursor:pointer}
 #eocs-helper .wl9 #popup .prompt9 summary:hover {background:#edf6fc}
 #eocs-helper .wl9 #popup .prompt9 .context {margin:0 19px 11px;font:16px/1.48 "Segoe UI",var(--cn);user-select:text;white-space:pre-wrap;overflow-wrap:anywhere}
-#eocs-helper .wl9 #popup.reading9 .popword.long {flex:0 1 auto;min-height:68px;padding:14px 23px 18px;overscroll-behavior:contain;font:400 17px/1.58 "Segoe UI",var(--cn);color:#1c384f;scrollbar-color:#a2bfd2 transparent}
+#eocs-helper .wl9 #popup.reading9 .popword.long {flex:0 1 auto;min-height:68px;padding:14px 23px 18px;overscroll-behavior:contain;font-size:17px;font-weight:400;line-height:1.58;color:#1c384f;scrollbar-color:#a2bfd2 transparent}
 #eocs-helper .wl9 #popup.reading9 .popword.long:focus-visible {outline:1px solid #b3d7ec;outline-offset:-3px}
 #eocs-helper .wl9 #popup .draftNav {display:flex;gap:12px;align-items:center;flex:none;border-top:1px solid var(--line);background:#f6fafc;padding:8px 16px;font:13px "Segoe UI",var(--cn);color:#59748c}
 #eocs-helper .wl9 #popup .draftNav .switchDraft {color:var(--blue);font-size:14px;padding:4px}
@@ -89,6 +94,10 @@
 #eocs-helper .wl9 #right .rails:has(i:nth-child(120)) { gap:0; }
 #eocs-helper .wl9 .rails:has(i:nth-child(90)) i.divide { margin-left:1px; }
 #eocs-helper .wl9 .row .word.typing { justify-self:start; max-width:100%; }
+#eocs-helper .wl9 .penCaret8 {
+    width:1px; height:14px; translate:0 -50%; opacity:0;
+    background:#247aa9;
+}
 #eocs-helper .wl9 .auxbody :is(textarea,select) {
     margin-top:6px; padding:8px 10px; color:var(--navy); font-family:"Segoe UI",var(--cn);
     background:#f8fbfe; border:1px solid #c6d8e9; border-radius:6px; line-height:1.5;

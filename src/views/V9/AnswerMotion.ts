@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { IQuestionRecord } from '@utils/logger';
-import { aiArrival, cancelInside, drawTick, finale, fullMotion, mode, piece, play, pop, shake, stain, prepareWord } from './Motion';
+import { aiArrival, cancelInside, drawTick, finale, fullMotion, mode, piece, play, pop, shake, stain, prepareWord, stopWriting } from './Motion';
 import { confirmFill, pulseMini } from './Flight';
 
 // offsetTop is local to the positioned list, and remains stable during a transform.
@@ -65,6 +65,29 @@ export function useAnswerMotion(opts: Options) {
     const { records, rows, list, typed, failed, filtered, blocked, busy, expected, ready, completed, manual } = opts;
     const previous = useRef<{ map: Map<string, State>; busy: boolean; expected?: number; completed: number; part: string }>();
     const nib = useRef<number>();
+    const typingRuns = useRef(new Map<HTMLElement, Animation>()).current;
+    const typingTop = useRef(0);
+    function interruptTyping() {
+        typingRuns.forEach((_, word) => stopWriting(word));
+        typingRuns.clear();
+    }
+    useLayoutEffect(() => {
+        const el = list.current!;
+        const right = el.closest<HTMLElement>('#right')!;
+        const scroll = () => { if (el.scrollTop !== typingTop.current) interruptTyping(); };
+        const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') interruptTyping(); };
+        el.addEventListener('scroll', scroll, { passive: true });
+        el.addEventListener('wheel', interruptTyping, { passive: true });
+        right.addEventListener('pointerdown', interruptTyping, true);
+        document.addEventListener('keydown', escape);
+        return () => {
+            el.removeEventListener('scroll', scroll);
+            el.removeEventListener('wheel', interruptTyping);
+            right.removeEventListener('pointerdown', interruptTyping, true);
+            document.removeEventListener('keydown', escape);
+            interruptTyping();
+        };
+    }, [list]);
     useLayoutEffect(() => {
         const el = list.current!;
         const scope = el.closest<HTMLElement>('.wl9')!, right = el.closest<HTMLElement>('#right')!;
@@ -82,18 +105,35 @@ export function useAnswerMotion(opts: Options) {
                 !prior.map.get(r.id)?.answer)) pulseMini(mini,false);
         }
         if (finished && !blocked) opts.onComplete();
-        if (blocked || mode(el) === 'off' || prior && prior.part !== filtered) return;
+        const inactive = blocked || mode(el) === 'off' || prior && prior.part !== filtered;
+        if (!typed || inactive || el.scrollTop !== typingTop.current) interruptTyping();
+        if (inactive) return;
+        typingTop.current = el.scrollTop;
         const full = fullMotion(el);
         // Look up just the rows on screen. Remember all IDs, including filtered and offscreen
         // results, so returning to a section never retypes answers already received.
         const onScreen = visibleRows(el);
         const byIndex = new Map(onScreen.map(n => [Number(n.dataset.i), n]));
-        const writing = new Map<number, ReturnType<typeof prepareWord>>();
+        const writing = new Map<number, { word: HTMLElement; start: NonNullable<ReturnType<typeof prepareWord>>; delay: number }>();
+        const maxTypingRows = 12;
+        typingRuns.forEach((run, word) => {
+            if (run.playState === 'running' && el.contains(word)) return;
+            stopWriting(word);
+            typingRuns.delete(word);
+        });
         if (typed) for (const [i,row] of byIndex) {
-            const id = rows[i].id, answer = map.get(id)?.answer;
+            const record = rows[i];
+            const id = record.id, answer = map.get(id)?.answer;
             if (!answer || answer === prior?.map.get(id)?.answer) continue;
             const word = row.querySelector<HTMLElement>('.word');
-            if (word) writing.set(i,prepareWord(word));
+            if (!word) continue;
+            if (typingRuns.delete(word)) stopWriting(word);
+            if (record.content.raw.questionType === 7 || typingRuns.size + writing.size >= maxTypingRows) continue;
+            const start = prepareWord(word);
+            if (start) {
+                const rank = writing.size;
+                writing.set(i, { word, start, delay: Math.floor(rank / 4) * 60 + rank % 4 * 16 });
+            }
         }
         if (!prior && full) {
             play(right.querySelector('.sectionInfo'),[{opacity:.1,translate:'0 13px'},{opacity:1,translate:'0 0'}],324);
@@ -134,7 +174,16 @@ export function useAnswerMotion(opts: Options) {
                 else if (full && prior) stain(row, was && !was.pending ? '#80e8e0' : '#84d4ff',30,row.offsetHeight/2);
                 const delay = gold ? 225 : prior ? 0 : Math.min(215, onScreen.indexOf(row)*23);
                 if (full) pop(row.querySelector('b'), delay);
-                writing.get(i)?.(delay + 40);
+                const reveal = writing.get(i);
+                if (reveal) {
+                    const run = reveal.start(reveal.delay);
+                    if (run) {
+                        const word = reveal.word;
+                        typingRuns.set(word, run);
+                        const clear = () => { if (typingRuns.get(word) === run) typingRuns.delete(word); };
+                        run.finished.then(clear, clear);
+                    }
+                }
             }
             if (filled && full) {
                 const click = manual.current?.id === r.id ? manual.current : undefined;

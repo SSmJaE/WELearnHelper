@@ -95,31 +95,71 @@ export function drawTick(el: Element | null, delay = 0) {
     pop(svg, delay + 65);
 }
 
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+const rhythm = [0, 10, -7, 7, -4, 14, -8];
+const writingRuns = new WeakMap<HTMLElement, { ink: Animation; caret?: Animation }>();
+
 // The settings sample and real answers share measured glyph boundaries and timing.
 export function writing(node: HTMLElement, duration?: number) {
-    const text = node.firstChild, width = node.clientWidth || node.getBoundingClientRect().width;
-    if (!text || text.nodeType !== Node.TEXT_NODE || !width) return;
+    const text = node.firstChild;
+    const value = text?.textContent ?? '';
+    if (text?.nodeType !== Node.TEXT_NODE || !value.trim() || value.length > 160 || /[\r\n]/u.test(value)) return;
+    const width = node.getBoundingClientRect().width;
+    if (width < 3) return;
+
+    const letters = graphemes ? Array.from(graphemes.segment(value), part => part.segment) : Array.from(value);
+    const grouped = letters.length > 18 || value.trim().split(/\s+/u).length > 3;
+    const groupLimit = /\s/u.test(value.trim()) ? 10 : 5;
+    const edge = node.scrollWidth > Math.ceil(width) ? Math.max(1, width - 13) : width;
     const range = document.createRange();
     range.setStart(text, 0);
     const marks = [{ px: 0, at: 0 }];
-    let units = 0, index = 0;
-    const edge = node.scrollWidth > width + 1 ? Math.max(12, width - 13) : width;
-    for (const char of text.textContent || '') {
-        index += char.length;
-        range.setEnd(text, index);
-        const px = range.getBoundingClientRect().width;
-        units += /\s/u.test(char) ? 1.75 : /[,.?!;:，。！？]/u.test(char) ? 2 :
-            1 + [.01,.13,-.08,.05,-.06,.14,-.10][(marks.length - 1) % 7];
-        marks.push({px: Math.min(px,width), at: units});
-        if (px >= edge - .3 || marks.length > 46) break;
+    let end = 0, groupSize = 0, at = 18;
+    for (const [i, letter] of letters.entries()) {
+        end += letter.length;
+        if (/\s/u.test(letter)) continue;
+        groupSize++;
+        const next = letters[i + 1];
+        const gap = !!next && /\s/u.test(next);
+        const punctuation = /[,.?!;:–—、，。！？；：]/u.test(letter);
+        if (grouped && marks.length > 1 && next && !punctuation && !(gap && groupSize >= 3) && groupSize < groupLimit) continue;
+
+        range.setEnd(text, end);
+        const bounds = range.getBoundingClientRect();
+        const px = bounds.width;
+        marks.push({ px: Math.min(px, edge), at });
+        if (px >= edge - .3 || at >= 870) break;
+        const beat = grouped ? 69 + Math.min(groupSize, 8) * 4 : 91 + Math.max(0, 8 - letters.length) * 4;
+        at += beat + rhythm[(marks.length - 2) % rhythm.length] + (punctuation ? 57 : gap ? 33 : 0);
+        groupSize = 0;
     }
-    if (!units) return;
-    marks[marks.length - 1].px = width;
-    const ms = duration ?? Math.min(850, Math.max(350, Math.round(290 + units * 41)));
-    return { ms, ink: marks.map(m => ({offset: m.at / units,
-            clipPath: 'inset(0 ' + Math.max(0,width - m.px) + 'px 0 0)', easing:'steps(1,end)'})),
-        cursor: marks.map(m => ({offset: m.at / units,
-            transform: 'translateX(' + Math.max(0, m.px - 1) + 'px)', easing:'steps(1,end)'})) };
+    const last = marks[marks.length - 1];
+    const total = last.at + 112;
+    const clip = (right: number) => 'inset(-2px ' + right + 'px -2px -2px)';
+    const ink: Keyframe[] = marks.map(({ px, at }, i) => ({
+        offset: at / total, clipPath: clip(i === marks.length - 1 ? 0 : width - px),
+        easing: 'steps(1,end)',
+    }));
+    ink.push({ offset: 1, clipPath: clip(0) });
+
+    const position = (px: number) => 'translateX(' + Math.min(px, width - 1) + 'px)';
+    const cursor: Keyframe[] = [{ offset: 0, transform: position(0), opacity: 0 }];
+    for (let i = 1; i < marks.length; i++) {
+        const mark = marks[i];
+        if (i > 1) cursor.push({ offset: (mark.at - 20) / total,
+            transform: position(marks[i - 1].px), opacity: .64, easing: 'ease-out' });
+        cursor.push({ offset: (mark.at + 13) / total, transform: position(mark.px), opacity: .64 });
+    }
+    cursor.push({ offset: (last.at + 29) / total, transform: position(last.px), opacity: .64, easing: 'ease-out' },
+        { offset: 1, transform: position(last.px), opacity: 0 });
+    return { ms: duration ?? total, ink, cursor };
+}
+
+export function stopWriting(node: HTMLElement) {
+    const run = writingRuns.get(node);
+    run?.ink.cancel();
+    run?.caret?.cancel();
+    writingRuns.delete(node);
 }
 
 // Separate geometry reads from writes. Starting a caret before measuring the next
@@ -131,18 +171,24 @@ export function prepareWord(node: HTMLElement, duration?: number) {
     if (!plan) return;
     const parent = level === 'full' ? node.offsetParent : null;
     const pen = parent?.matches('.row,.specCurrent')
-        ? { parent, x:node.offsetLeft, y:parent.clientHeight / 2 - 9 } : undefined;
+        ? { parent, x: node.offsetLeft, y: node.offsetTop + node.offsetHeight / 2 } : undefined;
     return (delay: number) => {
-        const prior=pen?.parent.querySelector(':scope > .penCaret8');
-        if (prior) { cancelInside(node);cancelInside(prior);prior.remove(); }
-        const run = play(node, plan.ink, plan.ms, delay, undefined, 'linear', true);
-        if (pen) {
+        stopWriting(node);
+        const ink = play(node, plan.ink, plan.ms, delay, undefined, 'linear', true);
+        if (!ink) return;
+        let cursor: Animation | undefined;
+        if (pen && fullMotion(node)) {
             const caret = piece(pen.parent, 'penCaret8');
             caret.style.left = pen.x + 'px';
             caret.style.top = pen.y + 'px';
-            play(caret, plan.cursor, plan.ms, delay, caret, 'linear');
+            cursor = play(caret, plan.cursor, plan.ms, delay, caret, 'linear');
         }
-        return run;
+        writingRuns.set(node, { ink, caret: cursor });
+        const release = () => {
+            if (writingRuns.get(node)?.ink === ink) writingRuns.delete(node);
+        };
+        ink.finished.then(release, () => { cursor?.cancel(); release(); });
+        return ink;
     };
 }
 

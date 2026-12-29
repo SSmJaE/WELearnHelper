@@ -3,7 +3,7 @@ import { useStore } from '@store';
 import { Icon } from '../V9/Art';
 import { motion } from './motion';
 
-import { cancelInside, piece, play as animate, usePlayback, writing } from '../V9/Motion';
+import { cancelInside, piece, play as animate, prepareWord, usePlayback } from '../V9/Motion';
 
 function play(area: HTMLDivElement, follow: boolean, typing: boolean, delay: number) {
     const fx = motion();
@@ -15,9 +15,8 @@ function play(area: HTMLDivElement, follow: boolean, typing: boolean, delay: num
         easing = 'cubic-bezier(.22,.7,.18,1)', remove=false) {
         animate(node,frames,duration,delay+after,remove ? node : undefined,easing,true);
     }
-    const plan = typing ? writing(answer) : undefined;
-    const begin = full ? 440 : 135, written = begin + (plan?.ms ?? 115);
-    const flash = written + 125, arrive = flash + (full ? 590 : 130);
+    const startTyping = typing ? prepareWord(answer) : undefined;
+    const begin = full && follow ? 255 : 130;
     const fade = [{ opacity: 0 }, { opacity: 1 }];
     const box = area.getBoundingClientRect();
     function center(el: HTMLElement) {
@@ -30,8 +29,10 @@ function play(area: HTMLDivElement, follow: boolean, typing: boolean, delay: num
         { transform: 'translateY(0)' }, { transform: 'translateY(-30px)' },
     ], full ? 452 : 160, 10);
     tween(find('.specCurrent'), fade, 185, 65);
-    if (plan) tween(answer,plan.ink,plan.ms,begin,'linear');
-    else tween(answer, fade, 95, begin);
+    const typed = startTyping?.(delay + begin);
+    if (!typed) tween(answer, fade, 95, begin);
+    const written = begin + Number(typed?.effect?.getTiming().duration ?? 95);
+    const flash = written + 125, arrive = flash + (full ? 590 : 130);
     tween(badge,full ? [{opacity:0,scale:'.35'},{opacity:1,scale:'1.2',offset:.7},{opacity:1,scale:'1'}] : fade,
         full?330:120,begin+45);
     tween(field, full ? [
