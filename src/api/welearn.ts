@@ -8,22 +8,30 @@ import request from "@utils/polyfill/request";
 import { setValue } from "../utils/polyfill";
 import { backendErrorToString, perSession, requestErrorHandler } from "./decorators";
 import { ICommonResponse } from "./types";
-import { completeBankAnswers } from './bank-answer-completion';
+import { completeBankAnswers, needsSupplement } from './bank-answer-completion';
+import { reviseAnswer } from './exercise-answers';
 import { queryDom } from './compact-query';
 import { currentProvenance } from '../projects/welearn/provenance';
 
 export interface IQuestionWithAnswer {
     question_id: string;
     question_type: number;
+    choice_proof?: string;
+    question_text?: string;
+    context_text?: string;
+    options_mapping?: Record<string, string>;
     answer_id?: string;
     answer_text?: string;
     answer_text_gpt?: string;
     key?: string;
+    page_key?: string;
     answer_source?: string;
     answer_version?: string;
     answer_option_index?: number;
     ai_error?: string;
+    ai_status?: number;
     ai_attempted?: boolean;
+    ai_delivery?: 'new' | 'reuse';
     options?: string[];
 }
 
@@ -113,9 +121,14 @@ export class WELearnAPI {
         }
     }
 
-    @requestErrorHandler("答案查询失败")
+    // The page owns the error row and discards late failures after navigation.
+    static completeBankAnswers = completeBankAnswers;
+    static reviseAnswer = reviseAnswer;
+    static needsSupplement = needsSupplement;
+
     static async queryByDomString(domString: string, options: { allowAI?: boolean; signal?: AbortSignal } = {}) {
         const returnJson = await queryDom(domString, options.signal);
+        options.signal?.throwIfAborted();
 
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));

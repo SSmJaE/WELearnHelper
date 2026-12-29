@@ -1,6 +1,6 @@
 import metadata from '@/metadata.json';
 import { getValue, setValue } from '@utils/polyfill';
-import { credentialHeaders, quotaHeaders } from './backend-policy';
+import { credentialHeaders, isFeedbackPost, quotaHeaders } from './backend-policy';
 
 export const backendAddress = (process.env.WELEARN_API_SERVER || metadata.apiServer).replace(/\/$/, '');
 export const credentialKey = `backendToken:${backendAddress}`;
@@ -16,6 +16,7 @@ export async function hasBackendCredential() {
 export async function backendCredentialHeaders(route: string, method = 'GET') {
     if (process.env.CRX) return {}; // Extension attaches its secret only in its isolated background context.
     if (!route.startsWith('/') || route.startsWith('//') || route.includes('\\')) return {};
+    if (isFeedbackPost(route, method)) return quotaHeaders(route, method, backendAddress, getValue, setValue);
     const saved = await getValue<string>(credentialKey, '').catch(() => '');
     if (saved) return credentialHeaders(route, saved, backendAddress);
     if (process.env.WELEARN_DEV_TOKEN) return { Authorization: `Bearer ${process.env.WELEARN_DEV_TOKEN}` };

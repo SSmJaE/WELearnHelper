@@ -1,4 +1,5 @@
 import isEqual from "lodash/isEqual";
+import { queueEvents, randomId } from '@src/api/telemetry-events';
 
 import { ExtensionMessageCallback, ExtensionMessageType, IExtensionMessage } from "./types";
 
@@ -9,6 +10,28 @@ function injectJs(source: string) {
     scriptElement.setAttribute("type", "text/javascript");
     scriptElement.src = source;
     scriptElement.className = "injected-js";
+
+    // The executing bundle supplies a detached node once. No window message,
+    // URL, request options, installation or session ID cross this boundary.
+    if (process.env.WELEARN_TELEMETRY === '1') {
+        const connect = (event: Event) => {
+            if (document.currentScript !== scriptElement || !(event instanceof MouseEvent)) return;
+            const port = event.relatedTarget;
+            if (!(port instanceof HTMLElement) || port.isConnected || port.ownerDocument !== document) return;
+            scriptElement.removeEventListener('welearn-connect', connect);
+            let session: string;
+            const offer = queueEvents(async events => {
+                session ||= randomId();
+                await chrome.runtime.sendMessage({ type: 'welearnMetrics', session, events });
+            });
+            port.addEventListener('welearn-event', e => {
+                if (!(e instanceof CustomEvent) || typeof e.detail !== 'string' || e.detail.length > 160) return;
+                try { offer(JSON.parse(e.detail)); } catch { /* ignore malformed observations */ }
+            });
+        };
+        scriptElement.addEventListener('welearn-connect', connect);
+        scriptElement.addEventListener('load', () => scriptElement.removeEventListener('welearn-connect', connect), { once: true });
+    }
 
     parent.documentElement.appendChild(scriptElement);
 

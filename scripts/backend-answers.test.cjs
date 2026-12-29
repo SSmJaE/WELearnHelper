@@ -29,6 +29,7 @@ function domQueries(responses, crypto = require('node:crypto').webcrypto) {
             backendErrorToString: error => error.message },
         './bank-answer-completion': { completeBankAnswers: data => { completed.push(data); return data; } },
         './compact-query': {},
+        './exercise-answers': {},
     };
     const clock = { now: () => 1000 };
     const api = {}, context = { require: id => deps[id], crypto, TextEncoder, Date: clock };
@@ -85,12 +86,86 @@ test('aborted DOM requests do not fall back or run AI', async () => {
 });
 const id = '12345678-1234-1234-1234-123456789abc';
 function provider(responses) {
-    const calls = [], exports = {}, controller = new AbortController();
-    const request = { post: async (...args) => { calls.push(args); return { json: async () => responses.shift() }; }, get: async (...args) => { calls.push(args); return { json: async () => responses.shift() }; } };
-    vm.runInNewContext(providerSource, { exports, require: id => id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: request }), Date, Promise,
-        setTimeout: callback => setTimeout(callback, 1), clearTimeout, URL, URLSearchParams });
-    return { run: exports.backendAnswerProvider, calls, controller };
+    const calls = [], events = [], waits = [], exports = {}, controller = new AbortController();
+    const send = async (...args) => {
+        calls.push(args);
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return { json: async () => next };
+    };
+    const telemetry = { record(_attempt, feature, result) { events.push([feature, result]); } };
+    vm.runInNewContext(providerSource, { exports, Error, require: id => id === './ai-quota' ? {acceptQuota(){}, refreshQuota(){}} : id === './telemetry' ? telemetry : id.endsWith('/writing') ? { writingBody: async () => ({}) } : id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: { post: send, get: send } }), Date, Promise,
+        setTimeout: (callback, ms) => { waits.push(ms); return setTimeout(callback, 1); }, clearTimeout, URL, URLSearchParams });
+    return { run: exports.backendAnswerProvider, byKey: exports.backendBankAnswer, calls, controller, events, waits };
 }
+test('only one terminal observation per supplement, with slower polling on long jobs', async () => {
+    const ongoing = {status: true, data: {id, status: 'running'}};
+    const f = provider([ongoing, ongoing, ongoing, ongoing, ongoing,
+        {status: true, data: {id, status:'completed', source:'ai_candidate', answer:'private'}},
+        {status: true, data: {status:'completed', source:'reference', answer_id:'selected'}},
+        {status: true, data: {status:'missing'}},
+        {status: true, data: {status:'failed', error:'private'}}]);
+    assert.equal(await f.run({context:'private'}), 'private');
+    assert.deepEqual(f.waits, [500, 1000, 2000, 3000, 3000]);
+    await f.byKey('1'.repeat(64));
+    await f.run({});
+    await assert.rejects(f.run({}), /private/);
+    assert.deepEqual(f.events.map(([f, r]) => f+'.'+r), ['supplement.ai','supplement.reference','supplement.missing','supplement.failed']);
+});
+test('transport status survives translation, credentials and raw errors stay out of metrics', async () => {
+    for (const [status, result] of [[401,'auth'], [403,'forbidden'], [429,'rate'], [503,'error']]) {
+        const f = provider([Object.assign(new Error('private'), {status})]);
+        await assert.rejects(f.run({}), /private/);
+        assert.deepEqual(f.events, [['supplement',result]]);
+    }
+    const f = provider([Object.assign(new Error('private'), {status:429, aiQuota:true})]);
+    await assert.rejects(f.run({}));
+    assert.deepEqual(f.events, [['supplement','quota']]);
+});
+test('reject an unrelated job result, and missing status cannot carry a stale answer', async () => {
+    const f = provider([{status:true,data:{id,status:'queued'}},
+        {status:true,data:{id:'different',status:'completed',answer:'stale'}},
+        {status:true,data:{status:'missing',answer:'stale'}}]);
+    await assert.rejects(f.run({}), /Invalid answer job/);
+    await assert.rejects(f.run({}), /Invalid answer response/);
+    assert.deepEqual(f.events, [['supplement','invalid'], ['supplement','invalid']]);
+});
+test('course auth refusal affects only its frame run, leaving collection and the next run available', async () => {
+    const f = provider([Object.assign(new Error('denied'), {status:401}), {status:true,data:{collected:1}},
+        {status:true,data:{status:'completed',source:'reference',answer:'recovered'}}]);
+    const signal = f.controller.signal;
+    await assert.rejects(f.run({},signal), /denied/);
+    assert.equal(await f.run({},signal), undefined);
+    const question = {id:'b1',type:'et-blank',context:'We ___ here.',courseUrl:'https://centercourseware.sflep.com/u1.html?cid=50'};
+    await f.run.collect([{kind:'ET',question,answer:'live'}],signal);
+    assert.equal(await f.run({},new AbortController().signal), 'recovered');
+    assert.deepEqual(f.calls.map(call=>call[0]), ['/v2/answer/','/collect/','/v2/answer/']);
+    assert.deepEqual(f.events, [['supplement','auth'],['supplement','reference']]);
+});
+test('only a parsed new choice sends the matching minimal fields, without learner values', async () => {
+    const f = provider(Array.from({length:2}, () => ({status:true,data:{status:'missing'}})));
+    const key = '1'.repeat(64);
+    const row = {key, question_id:'A'.repeat(64), question_type:4, question_text:'Choose', options:['A','B'],
+        choice_proof:'b'.repeat(64), answer_text:'private', provenance:{cid:'private'}, url:'private'};
+    await f.byKey(key, undefined, row);
+    await f.byKey('2'.repeat(64), undefined, row);
+    assert.equal(f.calls[0][1].body.parsed_choice.question_text, 'Choose');
+    assert.equal(f.calls[0][1].body.choice_proof, row.choice_proof);
+    assert.deepEqual(Object.keys(f.calls[1][1].body), ['question_key','allow_ai']);
+    assert.doesNotMatch(JSON.stringify(f.calls), /private/);
+});
+test('writing sends the parsed prompt only and carries delivery through a poll', async () => {
+    const f = provider([{status:true,data:{id,status:'queued',delivery:'new'}},
+        {status:true,data:{id,status:'completed',source:'ai_candidate',answer:'A sample paragraph.'}}]);
+    const key = '1'.repeat(64);
+    const row = {key, question_id:'ta_'+'a'.repeat(32), question_type:7, question_text:'Write about spring.',
+        choice_proof:'b'.repeat(64), answer_text:'private', context_text:'private', options:['private']};
+    const answer = await f.byKey(key, undefined, row);
+    assert.equal(answer.delivery, 'new');
+    assert.deepEqual(Object.keys(f.calls[0][1].body.parsed_choice), ['question_id','question_type','question_text']);
+    assert.doesNotMatch(JSON.stringify(f.calls), /private/);
+    assert.deepEqual(f.events, [['supplement','ai']]);
+});
 test('automatic collection uses only the course reference and content route, with no AI request',async()=>{
     const f=provider([{status:true,data:{collected:1}}]);
     const question={id:'b1',type:'et-blank',context:'We ___ here.',courseUrl:'https://centercourseware.sflep.com/u1.html?cid=50&uid=private#/page?classId=private&page=2',provenance:{identity:'private'}};
@@ -112,11 +187,13 @@ test('backend provider polls job and returns only final answer text', async () =
 test('cancelled provider makes no request and returns no stale answer', async () => {
     const f = provider([]); f.controller.abort();
     await assert.rejects(f.run({}, f.controller.signal), /cancelled/); assert.equal(f.calls.length, 0);
+    assert.deepEqual(f.events, []);
 });
 test('abort during generation stops polling', async () => {
     const f = provider([{ status: true, data: { id, status: 'running' } }]);
     const result = f.run({}, f.controller.signal); queueMicrotask(() => f.controller.abort());
     await assert.rejects(result, /cancelled/); assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.events, [['supplement','cancelled']]);
 });
 test('missing content and malformed AI output cannot become an answer', async () => {
     assert.equal(await provider([{ status: true, data: { status: 'completed', answer: null } }]).run({}), undefined);
@@ -145,6 +222,32 @@ test('one failed generation does not discard successful references or later cand
     const result = await f.run([{ question_id: '1', key: 'fail' }, { question_id: '2', answer_text: 'Keep me' }, { question_id: '3', key: 'abstain' }]);
     assert.equal(result[0].ai_error, 'Budget reached'); assert.equal(result[1].answer_text, 'Keep me');
     assert.equal(result[2].ai_attempted, true); assert.equal(result[2].answer_text_gpt, undefined);
+});
+test('stop a denied batch, preserve other answers and retry on next query, never suppress cache hits after quota', async () => {
+    for (const status of [401, 403, 429, 503]) {
+        const f = bankCompletion(async key => {
+            if (key === 'fail') throw Object.assign(new Error('failure'), {status});
+            return { source: 'reference', answer: 'cached', status:'completed' };
+        });
+        const denied = status === 401 || status === 403;
+        const out = await f.run([{key:'fail'}, {answer_text:'keep'}, {key:'next'}]);
+        assert.deepEqual(f.calls, denied ? ['fail'] : ['fail','next']);
+        assert.equal(out[1].answer_text,'keep');
+        assert.equal(denied ? out[2].ai_error : out[2].answer_text, denied ? 'failure' : 'cached');
+        assert.equal((await f.run([{key:'next'}]))[0].answer_text,'cached');
+    }
+});
+test('a page sends separate DOM queries for each block but shares a refusal only within one click', async () => {
+    const f = bankCompletion(async key => {
+        if (key==='one') throw Object.assign(new Error('denied'),{status:401});
+        return {status:'completed',source:'ai_candidate',answer:'returned'};
+    });
+    const page = new AbortController();
+    await f.run([{key:'one'}],page.signal);
+    const more = await f.run([{key:'two'}, {answer_text:'keep'}],page.signal);
+    assert.deepEqual(f.calls,['one']);
+    assert.equal(more[1].answer_text,'keep');
+    assert.equal((await f.run([{key:'two'}],new AbortController().signal))[0].answer_text_gpt,'returned');
 });
 test('bank completion cancellation stops subsequent requests', async () => {
     const controller = new AbortController();
@@ -187,7 +290,7 @@ function transportModule(gm, inject) {
 }
 test('userscript exposes structured backend errors and does not leak HTML responses', async () => {
     const budget = transportModule(options => options.onload({ status: 429, responseText: '{"error":{"message":"Daily AI request budget reached"}}' }));
-    await assert.rejects(budget.requestForUserscript('/v2/answer/'), /全站.*8 点重置/);
+    await assert.rejects(budget.requestForUserscript('/v2/answer/'), /全站.*次数已用完，未收录答案的题目暂时无法补答。$/);
     const html = transportModule(options => options.onload({ status: 500, responseText: '<html>private upstream response</html>' }));
     await assert.rejects(html.requestForUserscript('/v2/answer/'), error => /HTTP 500/.test(error.message) && !/private/.test(error.message));
 });
@@ -202,15 +305,18 @@ test('extension transport reports backend and serialization failures', async () 
 });
 test('both transports distinguish personal and global quotas and explain how to recover access', async () => {
     for (const [message, expected] of [
-        ['今日免费 AI 补答额度已用完', /你今天.*未收录答案.*8 点重置/],
-        ['Daily AI request budget reached', /全站.*8 点重置/],
+        ['今日免费 AI 补答额度已用完', /你今天.*未收录答案的题目暂时无法补答。$/],
+        ['Daily AI request budget reached', /全站.*次数已用完，未收录答案的题目暂时无法补答。$/],
+        ['AI generation paused', /AI 补答暂时关闭。$/],
         ['Authentication required', /题库访问/],
         ['Invalid or expired credential', /更换或清除/],
     ]) {
         const text = JSON.stringify({error:{message}});
-        const t = transportModule(o => o.onload({status:429,responseText:text}),
-            (_name, _request, callback) => callback({payload:{ok:false,text}}));
-        await assert.rejects(t.requestForExtension('/v2/answer/'),expected);
-        await assert.rejects(t.requestForUserscript('/v2/answer/'),expected);
+        const status = message.includes('额度') || message.includes('budget') || message === 'AI generation paused' ? 429 : 401;
+        const t = transportModule(o => o.onload({status,responseText:text}),
+            (_name, _request, callback) => callback({payload:{ok:false,text,status}}));
+        const matches = e => expected.test(e.message) && e.status === status && e.aiQuota === (status === 429);
+        await assert.rejects(t.requestForExtension('/v2/answer/'),matches);
+        await assert.rejects(t.requestForUserscript('/v2/answer/'),matches);
     }
 });
