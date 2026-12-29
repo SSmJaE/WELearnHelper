@@ -4,11 +4,10 @@ import {
 } from "@src/projects/welearn/exercise/setting";
 import { IWELearnExamSettings, WELearnExamSettings } from "@src/projects/welearn/exam/setting";
 import { IWELearnTimeSettings, WELearnTimeSettings } from "@src/projects/welearn/time/setting";
-import { store } from "@store";
+import { persistSettings, store } from "@store";
 import { getValue } from "@utils/polyfill";
 import { answerPermission } from "./answer-permissions";
 import { commonSettings } from "./common";
-import logger from "../logger";
 
 /**用于自动转换string至指定类型 */
 export interface GenericSetting<T = any, K extends keyof T = keyof T> {
@@ -110,6 +109,7 @@ export function mergeSettings(...arrayOfSectionSettings: SectionSetting[][]) {
  *
  * 或者手动控制执行顺序以保证USER_SETTINGS不为空
  */
+let stopPersisting: (() => void) | undefined;
 export async function initialUserSettings() {
     //每次启动都会初始化USER_SETTINGS，所以需要先集成所有插件的设置，因为是根据插件的设置设定前者的默认值
     const sectionSettings = mergeSettings(
@@ -121,21 +121,39 @@ export async function initialUserSettings() {
 
     store.sectionSettings = sectionSettings;
 
-    // TODO 是都需要检查取出的值的合法性？
-    // 不能直接=，需要保证object的引用不变，因为subscribe了
-    const saved = { ...await getValue("userSettings", {}) } as Partial<typeof store.userSettings> & { shareCourseReferences?: boolean };
-    delete saved.shareCourseReferences; // Retired in beta.4. Never use the old flag to infer an AI preference.
-    if (saved.courseRunMaxPages !== undefined) {
-        const pages = Number(saved.courseRunMaxPages);
-        if (Number.isInteger(pages) && pages >= 1 && pages <= 200) saved.courseRunMaxPages = pages;
-        else delete saved.courseRunMaxPages;
+    const saved = await getValue<Partial<typeof store.userSettings>>("userSettings", {});
+    const values = {} as typeof store.userSettings;
+    for (const setting of sectionSettings.flatMap(section => section.settings)) {
+        const id = setting.id as keyof typeof store.userSettings;
+        const raw = saved?.[id];
+        let value = raw;
+        if (setting.valueType === "number" && typeof raw === "string" && raw.trim()) value = Number(raw);
+        if (typeof value !== setting.valueType || (typeof value === "number" && !Number.isFinite(value))) {
+            // Route malformed stored minutes through the same checks as out-of-range values.
+            value = raw !== undefined && id.startsWith("refreshInterval") ? 0 : setting.default;
+        }
+        Object.assign(values, { [id]: value });
     }
-    store.setUserSettings(saved);
-    const backendAnswers = await answerPermission('backendAnswers', store.userSettings.backendAnswers);
-    store.setUserSettings({ backendAnswers });
-    logger.debug("设置已读取", { ...store.userSettings });
-
-    // 设置默认值
-    // Also fill newly introduced defaults for existing users without replacing their values.
-    store.setDefaultValues();
+    if (!["system", "full", "simple", "off"].includes(values.effects)) values.effects = "system";
+    if (!Number.isInteger(values.courseRunMaxPages) || values.courseRunMaxPages < 1 || values.courseRunMaxPages > 200)
+        values.courseRunMaxPages = 10;
+    values.solveInterval = Math.min(60000, Math.max(0, Math.round(values.solveInterval)));
+    if (saved?.refreshIntervalFixed === undefined) values.refreshIntervalFixed = values.refreshIntervalMax;
+    // Do not start a timer with invalid persisted intervals.
+    const minutes = (n: number) => n > 0 && n <= 1440;
+    if (!minutes(values.refreshIntervalFixed)) {
+        if (!values.randomRefresh) values.autoRefresh = false;
+        values.refreshIntervalFixed = 10;
+    }
+    if (!minutes(values.refreshIntervalMin) || !minutes(values.refreshIntervalMax) ||
+        values.refreshIntervalMin > values.refreshIntervalMax) {
+        if (values.randomRefresh) values.autoRefresh = false;
+        if (!minutes(values.refreshIntervalMax)) values.refreshIntervalMax = 10;
+        values.refreshIntervalMin = Math.min(5, values.refreshIntervalMax);
+    }
+    values.backendAnswers = await answerPermission("backendAnswers",
+        saved?.backendAnswers === undefined ? values.backendAnswers : saved.backendAnswers === true);
+    stopPersisting?.();
+    store.setUserSettings(values);
+    stopPersisting = persistSettings();
 }

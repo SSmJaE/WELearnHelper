@@ -33,7 +33,7 @@ function validationTick(signal?: AbortSignal) {
     });
 }
 
-export async function writeControl(element: HTMLElement, value: string, signal?: AbortSignal) {
+export async function writeControl(element: HTMLElement, value: string, signal?: AbortSignal, verified?: (ok: boolean) => void) {
     checkControl(element, signal);
     const control = angularController(element, 'ngModel');
     element.focus();
@@ -64,9 +64,11 @@ export async function writeControl(element: HTMLElement, value: string, signal?:
         await validationTick(signal);
     }
     checkControl(element, signal);
-    if (control && (control.$viewValue !== value || control.$valid !== true || control.$modelValue === undefined))
+    let modelValue: unknown;
+    if (control && (control.$viewValue !== value || control.$valid !== true || (modelValue = control.$modelValue) === undefined))
         throw new Error('Angular did not accept the answer');
     const rendered = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
         ? element.value : element.textContent;
     if (rendered !== value) throw new Error('Answer control did not retain the entered value');
+    verified?.(modelValue === value);
 }

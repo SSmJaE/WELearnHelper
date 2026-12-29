@@ -69,7 +69,8 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
                 returnPayload = await new Promise<void>((resolve) => {
                     // 只有sync api，并不是非要用sync
                     // value可以是object，但是必须是jsonable的
-                    chrome.storage.sync.set({ [key]: value }, function () {
+                    const storage = key === 'welearn.writing.v1' ? chrome.storage.local : chrome.storage.sync;
+                    storage.set({ [key]: value }, function () {
                         resolve();
                     });
                 });
@@ -82,7 +83,8 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
                 if (typeof key !== 'string' || key.startsWith('backendToken:')) { returnPayload = null; break; }
 
                 returnPayload = await new Promise<any>((resolve) => {
-                    chrome.storage.sync.get(key, function (result) {
+                    const storage = key === 'welearn.writing.v1' ? chrome.storage.local : chrome.storage.sync;
+                    storage.get(key, function (result) {
                         // 提前序列化，不用在每次使用时序列化
                         let temp: any;
                         try {
@@ -93,7 +95,7 @@ async function fromInjectToContent(messageEvent: MessageEvent<IExtensionMessage>
 
 
                         if (!temp) {
-                            chrome.storage.sync.set({ [key]: defaultValue });
+                            storage.set({ [key]: defaultValue });
                             temp = defaultValue;
 
                         }

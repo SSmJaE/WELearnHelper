@@ -35,7 +35,7 @@ def read_json(path):
 def build(dest, key):
     dest.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, COMPILE_PLATFORM="welearn", WELEARN_API_SERVER=API,
-               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", NODE_ENV="production")
+               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", WELEARN_TELEMETRY="0", NODE_ENV="production")
     def run(*args):
         subprocess.run(["node", *args], cwd=ROOT, check=True, env=env)
     run("node_modules/typescript/bin/tsc")
@@ -60,13 +60,18 @@ def validate(dest, project, key):
                 check(not BAD.search(item.read_bytes()), f"unsafe release content in {item.name}")
     script = js / name
     source = script.read_text(encoding="utf-8")
+    notice = (ROOT / "src/views/V9/THIRD-PARTY.txt").read_text(encoding="utf-8").rstrip()
+    for text in (source, (ext / "index.js").read_text(encoding="utf-8")):
+        check(text.count(notice) == 1, "missing or duplicated notices")
+        check("字体与图标许可" not in text, "retired license UI")
     header, delim, body = source.partition("// ==/UserScript==")
     check(delim and header.startswith("// ==UserScript==") and len(body.splitlines()) > 1000,
           "use a readable userscript build")
     check(script.stat().st_size < 2_000_000, "userscript too large")
     for label, expected in {"name": [project["name"]], "namespace": [project["namespace"]],
                             "version": [version], "connect": ["47.100.166.53"],
-                            "match": project["matches"], "grant": ["GM_getValue", "GM_setValue",
+                            # Local script metadata identifies the distribution site for update notices.
+                            "match": project["matches"], "grant": ["GM_getValue", "GM_info", "GM_setValue",
                             "GM_xmlhttpRequest", "unsafeWindow"]}.items():
         found = re.findall(r"^//\s+@" + label + r"\s+(.+?)\s*$", header, re.M)
         check(sorted(found) == sorted(expected), f"wrong @{label}")

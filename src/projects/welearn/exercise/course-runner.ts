@@ -1,9 +1,13 @@
 import { runExercisePage, requestAnswer, inspectSubmissionRecovery, authorizeSubmissionRetry, type AnswerProvider, type ExerciseQuestion } from './automation';
 import type { SubmissionRecoveryState } from './submission-recovery';
+import type { ExerciseDisplay, Progress } from './automation';
 import { registerSubmissionIdentityBridge, submissionIdentityKey } from './submission-recovery';
 import { pageWindow } from './controls';
 import { activityBusy, navigationPending, reserveNavigation, releaseNavigation } from './activity';
 import { captureProvenance, receiveHostProvenance } from '../provenance';
+import { ordinaryReference, referenceRoute } from './reference-contract';
+import { record } from '@api/telemetry';
+import { observePractice, resetExercisePage } from './metrics';
 
 const CHANNEL = 'WELearnHelper.exercise.v1';
 const DESKTOP_COURSE_ORIGIN = 'https://centercourseware.sflep.com';
@@ -97,7 +101,7 @@ function copyPanelState(state: CoursePanelState): CoursePanelState {
 }
 
 /** Same userscript runs in both origins; communicate only with the actual course iframe. */
-export function installCourseRunner() {
+export function installCourseRunner(display?: ExerciseDisplay) {
     if ((pageWindow as any).WELearnExercise) return;
     const mobileHost = location.origin === HOST_ORIGIN && /^\/app\/(?:onlineCourse|TryCourse)\.aspx$/i.test(location.pathname);
     const COURSE_ORIGIN = mobileHost || location.origin === APP_COURSE_ORIGIN ? APP_COURSE_ORIGIN : DESKTOP_COURSE_ORIGIN;
@@ -145,12 +149,18 @@ export function installCourseRunner() {
         let panelState: CoursePanelState | undefined;
         const panelListeners = new Set<(state: CoursePanelState) => void>();
         const remoteProvider = (runId: string): AnswerProvider => {
-          const request = (command: string, payload: object, signal?: AbortSignal): Promise<any> => new Promise((resolve, reject) => {
+          const request = (command: string, payload: object, signal?: AbortSignal, report?: Progress): Promise<any> => new Promise((resolve, reject) => {
             const id = crypto.randomUUID();
             const finish = () => { clearTimeout(timer); window.removeEventListener('message', listener); signal?.removeEventListener('abort', cancel); };
             const cancel = () => { finish(); reject(new Error('Exercise run cancelled')); };
             const listener = (event: MessageEvent) => {
                 if (event.source !== window.parent || event.origin !== HOST_ORIGIN || event.data?.channel !== CHANNEL || event.data.id !== id) return;
+                if (event.data.command === 'answer-stage') {
+                    const stage = event.data.stage;
+                    if (command === 'answer' && !signal?.aborted && ['querying','queued','generating','error','missing','ready'].includes(stage?.phase))
+                        report?.(stage);
+                    return;
+                }
                 finish();
                 event.data.error ? reject(new Error(event.data.error)) : resolve(event.data.answer);
             };
@@ -160,11 +170,8 @@ export function installCourseRunner() {
             window.parent.postMessage({ channel: CHANNEL, command, id, runId, ...payload }, HOST_ORIGIN);
         });
           const enrich = (question: ExerciseQuestion) => ({ ...question, provenance: captureProvenance(typeof document === 'undefined' ? undefined : document, location.href) });
-          const remote: AnswerProvider = (question, signal) => request('answer', { question: enrich(question) }, signal);
-          remote.collect = (references, signal) => {
-              const provenance = captureProvenance(typeof document === 'undefined' ? undefined : document, location.href);
-              return request('collect-references', { references: references.map(r => ({ ...r, question: { ...r.question, provenance } })) }, signal);
-          };
+          const remote: AnswerProvider = (question, signal, report) => request('answer', { question: enrich(question) }, signal, report);
+          remote.collect = (references, signal) => request('collect-references', { references }, signal);
           return remote;
         };
         const api = {
@@ -197,12 +204,13 @@ export function installCourseRunner() {
                 if (active) throw new Error('Course automation already running');
                 if (options.expectedPage && options.expectedPage !== location.href) throw new Error('Course page changed before execution');
                 active = new AbortController();
-                try { return await runExercisePage({ submit: true, confirmCourseSubmission: options.confirmCourseSubmission, testAnswers: options.testAnswers, startCourseTest: options.startCourseTest, answerProvider: source, signal: active.signal }); }
+                try { return await runExercisePage({ submit: true, confirmCourseSubmission: options.confirmCourseSubmission, testAnswers: options.testAnswers, startCourseTest: options.startCourseTest, answerProvider: source, signal: active.signal, display }); }
                 finally { active = undefined; }
             },
             stop() { active?.abort(); },
         };
         window.addEventListener('hashchange', () => {
+            resetExercisePage();
             api.stop();
             window.parent.postMessage({ channel: CHANNEL, command: 'panel-state', page: location.href }, HOST_ORIGIN);
         });
@@ -214,6 +222,11 @@ export function installCourseRunner() {
         window.addEventListener('message', async event => {
             if (event.origin !== HOST_ORIGIN || event.source !== window.parent || event.data?.channel !== CHANNEL) return;
             const { id, command, options } = event.data;
+            if (command === 'host-ready') {
+                if (event.data.page === location.href)
+                    window.parent.postMessage({ channel: CHANNEL, command: 'document-ready', page: location.href, documentId }, HOST_ORIGIN);
+                return;
+            }
             if (command === 'page-provenance') {
                 if (event.data.page === location.href && event.data.documentId === documentId && event.data.provenance?.version === 1 && Array.isArray(event.data.provenance.evidence))
                     receiveHostProvenance(location.href, event.data.provenance);
@@ -268,14 +281,14 @@ export function installCourseRunner() {
     let answerRequest: CourseAnswerRequest | undefined;
     let suppliedPage: string | undefined;
     const suppliedAnswers = new Map<string, string>();
-    const resolveAnswer: AnswerProvider = (question, signal) => {
+    const resolveAnswer: AnswerProvider = (question, signal, report) => {
         if (!validQuestion(question, frame()?.src || '')) throw new Error('题目页面已切换，请重新获取当前题目');
         const supplied = suppliedPage === question.courseUrl ? suppliedAnswers.get(questionKey(question)) : undefined;
         const provenance = captureProvenance(document, location.href);
         provenance.host_url = provenance.page_url;
         provenance.page_url = question.courseUrl;
         if (Array.isArray(question.provenance?.evidence)) provenance.evidence = [...provenance.evidence, ...question.provenance!.evidence].slice(0, 64);
-        return supplied !== undefined ? Promise.resolve(supplied) : provider ? requestAnswer(provider, { ...question, provenance }, signal) : Promise.resolve(undefined);
+        return supplied !== undefined ? Promise.resolve(supplied) : provider ? requestAnswer(provider, { ...question, provenance }, signal, report) : Promise.resolve(undefined);
     };
     const pending = new Set<() => void>();
     const history: unknown[] = [];
@@ -293,6 +306,7 @@ export function installCourseRunner() {
         return Array.from(outstanding.values(), page => ({ ...page, canVisit: targets.has(pendingTargets.get(page.page) || '') }));
     };
     let frameVersion = 0;
+    let observedPage = {};
     let inspectedRecovery: SubmissionRecoveryState | undefined;
     let lastResultVersion: number | undefined;
     let currentDocumentId: string | undefined;
@@ -320,6 +334,7 @@ export function installCourseRunner() {
         // A WindowProxy and URL can survive reload. Use the child document's identity;
         // a plain iframe load event may merely finish loading the current document.
         frameVersion++;
+        observedPage = {};
         continuation = undefined;
         answerRequest = undefined;
         inspectedRecovery = undefined;
@@ -411,6 +426,10 @@ export function installCourseRunner() {
             void api.visitPending(event.data.pendingPage).catch((error: unknown) => publishPanel('error', String(error)));
         }
     });
+    // A fast course frame may have announced itself before the host listener existed.
+    // Repeat the same document-bound handshake once, without polling or reading the parent URL.
+    const initialFrame = frame();
+    initialFrame?.contentWindow?.postMessage({ channel: CHANNEL, command: 'host-ready', page: initialFrame.src }, COURSE_ORIGIN);
     let navigation: { from: string; target?: string; error?: string } | undefined;
     async function advanceCourse(loop: boolean, signal?: AbortSignal): Promise<'advanced' | 'complete'> {
         if (signal?.aborted) throw new Error('Course run cancelled');
@@ -492,12 +511,21 @@ export function installCourseRunner() {
                     const answerId = event.data.id;
                     const collect = async () => {
                         const references = event.data.references;
-                        if (!Array.isArray(references) || !references.length || references.length > 100 || references.some(r => !validQuestion(r?.question, frame()?.src || '') || !['ET','MANIFEST','DATA_SOLUTION'].includes(r.kind) || typeof r.answer !== 'string' || !r.answer.trim() || r.answer.length > 20000)) throw new Error('Invalid course reference batch');
-                        const host = captureProvenance(document, location.href);
-                        await provider?.collect?.(references.map(r => ({ ...r, question: { ...r.question, provenance: { ...host, host_url: host.page_url, page_url: r.question.courseUrl,
-                            evidence: [...host.evidence, ...(Array.isArray(r.question.provenance?.evidence) ? r.question.provenance.evidence : [])].slice(0, 64) } } })), answerAbort.signal);
+                        const route = referenceRoute(frame()?.src || '');
+                        if (!Array.isArray(references) || !references.length || references.length > 100)
+                            throw new Error('Invalid course reference batch');
+                        const records = references.map(r => {
+                            if (!validQuestion(r?.question, route)) throw new Error('Invalid course reference page');
+                            const record = ordinaryReference(r);
+                            if (!record) throw new Error('Invalid course reference');
+                            return record;
+                        });
+                        await provider?.collect?.(records, answerAbort.signal);
                     };
-                    void (event.data.command === 'collect-references' ? collect() : requestAnswer(resolveAnswer, event.data.question, answerAbort.signal)).then(answer => {
+                    const report: Progress = stage => {
+                        if (checkPage()) source.postMessage({ channel: CHANNEL, command: 'answer-stage', id: answerId, stage }, COURSE_ORIGIN);
+                    };
+                    void (event.data.command === 'collect-references' ? collect() : requestAnswer(resolveAnswer, event.data.question, answerAbort.signal, report)).then(answer => {
                         if (checkPage()) source.postMessage({ channel: CHANNEL, id: answerId, answer }, COURSE_ORIGIN);
                     }, error => {
                         if (checkPage()) source.postMessage({ channel: CHANNEL, id: answerId, error: String(error) }, COURSE_ORIGIN);
@@ -652,6 +680,7 @@ export function installCourseRunner() {
             const checkpoint = resume ? continuation : undefined;
             if (!resume) continuation = undefined;
             stopped = false; running = true; history.length = 0; pendingPages.length = 0; answerRequest = undefined; inspectedRecovery = undefined;
+            record(hostDocument, 'continuous', 'start');
             publishPanel('running');
             active = new AbortController();
             try {
@@ -692,6 +721,7 @@ export function installCourseRunner() {
                             && ['ET', 'MANIFEST', 'DATA_SOLUTION'].includes(result.kind) ? 'unanswered'
                         : undefined;
                     if (skipReason) { result.skipped = true; result.skipReason = skipReason; }
+                    if (!options.testAnswers) observePractice(observedPage, result);
                     answerRequest = undefined;
                     if (result.submission.status === 'needs-answer' && result.page === frame()?.src) {
                         const candidate = { id: crypto.randomUUID(), page: result.page, questions: result.missingQuestions };
@@ -739,6 +769,7 @@ export function installCourseRunner() {
                 return { stopped, pages: history.slice(), pending: pendingPages.slice(), outstanding: outstandingSnapshot() };
             } catch (error) {
                 if (stopped) return { stopped: true, pages: history.slice(), pending: pendingPages.slice(), outstanding: outstandingSnapshot() };
+                record(observedPage, 'continuous', 'error');
                 publishPanel('error', String(error));
                 throw error;
             } finally {

@@ -4,51 +4,56 @@ export interface IWELearnTimeSettings {
     autoRefresh: boolean;
     loopRefresh: boolean;
     randomRefresh: boolean;
+    refreshIntervalFixed: number;
     refreshIntervalMin: number;
     refreshIntervalMax: number;
 }
 
 export const WELearnTimeSettings: SectionSetting<IWELearnTimeSettings>[] = [
     {
-        title: "时长相关",
+        title: "翻页",
         settings: [
             {
                 id: "autoRefresh",
-                name: "自动挂机",
-                // type: "switch",
+                name: "定时翻页",
                 default: false,
                 valueType: "boolean",
-                description: "定时切换下一页；答题时等待，不代表平台已记录学习时长",
+                description: "按设定的时间进入下一页，答题期间暂停。",
             },
             {
                 id: "loopRefresh",
-                name: "循环挂机",
-                // type: "switch",
+                name: "循环翻页",
                 default: false,
                 valueType: "boolean",
-                description: "到达最后一页后，是否通过课程原有入口返回第一页",
+                description: "到达最后一页后，返回第一页继续。",
             },
             {
                 id: "randomRefresh",
-                name: "随机延时",
-                // type: "switch",
+                name: "翻页间隔",
                 default: false,
                 valueType: "boolean",
-                description: "关闭将以上限为切换时长，开启将取上下限区间内随机时长",
+                description: "",
+            },
+            {
+                id: "refreshIntervalFixed",
+                name: "每隔多少分钟翻页",
+                default: 10,
+                valueType: "number",
+                description: "",
             },
             {
                 id: "refreshIntervalMin",
-                name: "切换下限",
+                name: "最短等待时间",
                 default: 5,
                 valueType: "number",
-                description: "单位分钟；随机下限必须大于0且不超过上限",
+                description: "",
             },
             {
                 id: "refreshIntervalMax",
-                name: "切换上限",
+                name: "最长等待时间",
                 default: 10,
                 valueType: "number",
-                description: "单位分钟",
+                description: "",
             },
         ],
     },

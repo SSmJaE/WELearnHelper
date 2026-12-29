@@ -33,19 +33,21 @@ export function getFullUrl(url: string, query: any = {}) {
 }
 
 function responseError(text: string, status?: number): Error {
+    const failure = (message: string, aiQuota = false) => Object.assign(new Error(message), { status, aiQuota });
     try {
         const body = JSON.parse(text);
         const message = body?.error?.message;
         switch (message) {
-            case 'Authentication required': return new Error('请先在「题库访问」填写助手访问令牌。');
-            case 'Invalid or expired credential': return new Error('访问令牌无效或已过期，请在“题库访问”中更换或清除。');
-            case '今日免费 AI 补答额度已用完': return new Error('你今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。北京时间早上 8 点重置。');
-            case 'Daily AI request budget reached': return new Error('全站今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。北京时间早上 8 点重置。');
-            case 'DeepSeek is not configured': return new Error('服务端尚未启用 AI 补答。');
+            case 'Authentication required': return failure('请先在「题库访问」填写助手访问令牌。');
+            case 'Invalid or expired credential': return failure('访问令牌无效或已过期，请在“题库访问”中更换或清除。');
+            case '今日免费 AI 补答额度已用完': return failure('你今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。', true);
+            case 'Daily AI request budget reached': return failure('全站今天的 AI 补答次数已用完，未收录答案的题目暂时无法补答。', true);
+            case 'AI generation paused': return failure('AI 补答暂时关闭。', true);
+            case 'DeepSeek is not configured': return failure('服务端尚未启用 AI 补答。');
         }
-        if (typeof message === 'string') return new Error(message.slice(0, 500));
+        if (typeof message === 'string') return failure(message.slice(0, 500));
     } catch { /* Do not expose arbitrary upstream HTML or raw response bodies. */ }
-    return new Error(status ? `后端请求失败（HTTP ${status}）` : '后端请求失败');
+    return failure(status ? `后端请求失败（HTTP ${status}）` : '后端请求失败');
 }
 
 /**对crx sendMessage的封装，以实现一致的fetch风格的request通用接口 */
@@ -79,7 +81,7 @@ export async function requestForExtension<T = any>(
             },
             async (extensionMessage) => {
                 const {
-                    payload: { text, ok },
+                    payload: { text, ok, status },
                 } = extensionMessage;
 
                 if (ok) {
@@ -88,7 +90,7 @@ export async function requestForExtension<T = any>(
                         json: () => new Promise<any>((resolve) => resolve(JSON.parse(text))),
                     });
                 } else {
-                    reject(responseError(text));
+                    reject(responseError(text, status));
                 }
             },
         )).catch(reject);

@@ -6,14 +6,14 @@ export interface IWELearnExamSettings {
 
 export const WELearnExamSettings: SectionSetting<IWELearnExamSettings>[] = process.env.CRX ? [] : [
     {
-        title: "考试",
+        title: "测试",
         settings: [
             {
                 id: "infiniteListening",
-                name: "无限听力",
+                name: "重复播放听力",
                 default: false,
                 valueType: "boolean",
-                description: "允许无限次播放听力音频",
+                description: "适用于允许重听的测试。",
             },
         ],
     },
