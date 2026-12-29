@@ -2,6 +2,7 @@ export interface RefreshSettings {
     autoRefresh: boolean;
     loopRefresh: boolean;
     randomRefresh: boolean;
+    refreshIntervalFixed?: number;
     refreshIntervalMin: number;
     refreshIntervalMax: number;
 }
@@ -9,7 +10,9 @@ type Navigation = 'advanced' | 'complete' | 'busy';
 export type RefreshState = { status: 'stopped' | 'waiting' | 'busy' | 'complete' | 'error'; nextAt?: number; error?: string; pages: number };
 
 export function intervalMs(settings: RefreshSettings, random = Math.random) {
-    const { refreshIntervalMin: min, refreshIntervalMax: max } = settings;
+    const { refreshIntervalMin: min, randomRefresh } = settings;
+    // Older clients used the upper bound in fixed mode.
+    const max = randomRefresh ? settings.refreshIntervalMax : settings.refreshIntervalFixed ?? settings.refreshIntervalMax;
     // Invalid or enormous browser timeouts can otherwise become immediate loops.
     if (!Number.isFinite(max) || max <= 0 || max > 1440 ||
         (settings.randomRefresh && (!Number.isFinite(min) || min <= 0 || min > max)))

@@ -1,16 +1,8 @@
 import { store } from "@store";
-import Button, { IButtonProps } from "@components/Button";
-
-function scrollDown() {
-    //等待message渲染完成，不然不会拉到最底
-    setTimeout(() => {
-        logger.debug("scroll down");
-
-        document
-            .querySelector("#log-panel-log-container .simplebar-content-wrapper")
-            ?.scrollBy(0, 1000);
-    }, 10);
-}
+import { ref } from "valtio";
+import type { IButtonProps } from "@components/Button";
+import { courseId, presentation } from './presentation';
+export { answerNotice } from './presentation';
 
 export const RECORD_TYPES = ["info", "error", "question", "hr"] as const;
 
@@ -36,7 +28,17 @@ export interface IRecord<T = RecordType, C = any> {
 }
 
 export interface IQuestionContent {
-    feedback?: { key: string; version?: string; source?: string };
+    /** Same-page bank read, only exposed for an unambiguous single question. */
+    retryLookup?: () => Promise<'ready'|'missing'|'stale'>;
+    revision?: {
+        label: '再写一篇' | '换个译法' | '换个回答';
+        run: (progress: (phase: 'queued' | 'generating') => void) => Promise<boolean>;
+    };
+    part?: string;
+    prompt?: string;
+    phase?: 'querying' | 'queued' | 'generating' | 'error' | 'missing' | 'ready';
+    notice?: string;
+    feedback?: { key?: string; version?: string; source?: string; courseId?: string; pageKey?: string };
     order: string;
     info: {
         content: "标答" | "参考" | "题库参考" | "按选项匹配" | "多人提供" | "无答案" | "AI 参考";
@@ -45,7 +47,9 @@ export interface IQuestionContent {
     answerText: string;
     raw: {
         element?: HTMLElement;
-        // questionType?: 0;
+        questionType?: number;
+        /** Display only. Feedback always uses the bounded prompt excerpt. */
+        readingPrompt?: string;
     };
     solve: {
         couldSolve: boolean;
@@ -72,6 +76,7 @@ interface ILoggerRecordParams<C = any> {
 }
 
 export class Logger {
+    private courses = new WeakMap<IRecord[], string | undefined>();
     maxSize: number;
     shiftOffset: number;
 
@@ -86,13 +91,15 @@ export class Logger {
 
     private addLog(log: IRecord) {
         store.logs.push(log);
-        // Question records retain DOM nodes and callbacks; release old pages in long sessions.
-        if (store.logs.length > this.maxSize + this.shiftOffset) {
-            store.logs.splice(0, store.logs.length - this.maxSize);
-        }
-
-        if (store.userSettings.autoScrollDown) {
-            scrollDown();
+        // The view follows new row IDs. Keep the current page and its entry actions intact.
+        if (log.type !== 'question' && store.logs.length > this.maxSize + this.shiftOffset) {
+            const messages = store.logs.filter(row => row.type !== 'question' && !row.action?.length);
+            if (messages.length > this.maxSize + this.shiftOffset) {
+                const expired = new Set(messages.slice(0, -this.maxSize));
+                for (let i = store.logs.length - 1; i >= 0; i--) {
+                    if (expired.has(store.logs[i])) store.logs.splice(i, 1);
+                }
+            }
         }
     }
 
@@ -108,7 +115,21 @@ export class Logger {
         return this.log({ type: "info", id, content, extra, action });
     }
     question({ id, content, extra, action }: ILoggerRecordParams<IQuestionContent>) {
-        return this.log({ type: "question", id, content, extra, action });
+        const existing = id && store.logs.find(row => row.type === 'question' && row.id === id);
+        if (!this.courses.has(store.logs)) this.courses.set(store.logs, courseId());
+        const next = presentation(content, this.courses.get(store.logs), existing ? existing.content : undefined);
+        // DOM getters require a real element receiver. This is an opaque, page-local binding.
+        next.raw = ref(next.raw);
+        if (existing) {
+            existing.content = next;
+            existing.action = action;
+            existing.extra = extra;
+            return;
+        }
+        this.log({ type: "question", id, content: next, extra, action });
+    }
+    clearQuestions() {
+        store.logs = store.logs.filter(row => row.type !== 'question');
     }
     error({ id, content, extra, action }: ILoggerRecordParams<IErrorContent>) {
         return this.log({ type: "error", id, content, extra, action });

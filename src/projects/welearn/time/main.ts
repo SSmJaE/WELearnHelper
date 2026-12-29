@@ -7,7 +7,7 @@ import { receiveTimeState } from './status';
 const CHANNEL = 'WELearnHelper.time.v1';
 const HOST = 'https://welearn.sflep.com';
 const COURSE = 'https://centercourseware.sflep.com';
-const keys = ['autoRefresh', 'loopRefresh', 'randomRefresh', 'refreshIntervalMin', 'refreshIntervalMax'] as const;
+const keys = ['autoRefresh', 'loopRefresh', 'randomRefresh', 'refreshIntervalMin', 'refreshIntervalMax', 'refreshIntervalFixed'] as const;
 function readSettings(): RefreshSettings {
     return Object.fromEntries(keys.map(key => [key, store.userSettings[key]])) as unknown as RefreshSettings;
 }

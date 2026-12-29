@@ -59,7 +59,9 @@ test('userscript saves secrets separately from logged settings, never returns th
  const one=await exports.backendCredentialHeaders('/catalog/','POST');
  const two=await exports.backendCredentialHeaders('/query/','POST');
  assert.ok(one['X-WELearn-Install'] && one['X-WELearn-Install']===two['X-WELearn-Install']);
- assert.equal((await exports.backendCredentialHeaders('/v2/answer/','POST'))['X-WELearn-Install'],undefined);
+ const ai=await exports.backendCredentialHeaders('/v2/answer/','POST');
+ assert.ok(ai['X-WELearn-Install'] && ai['X-WELearn-Install']!==one['X-WELearn-Install']);
+ assert.equal((await exports.backendCredentialHeaders('/v2/bank/answer/','POST'))['X-WELearn-Install'],ai['X-WELearn-Install']);
  assert.equal((await exports.backendCredentialHeaders('/query/','GET'))['X-WELearn-Install'],undefined);
 });
 test('extension background keeps secrets out of page messages and rejects management, redirects, foreign senders',async()=>{
@@ -81,14 +83,57 @@ test('installation quota is shared only on anonymous operations and rotates with
  assert.match(ids[0],/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
  assert.equal((await headers())[header],ids[0]);
  assert.notEqual((await headers('/query/','POST',api+'2'))[header],ids[0]);
- for(const route of ['https://other.test/query/','/query/../query/','/v2/telemetry','/v2/answer/','/v2/admin/','//query/'])
+ const ai=(await headers('/v2/answer/'))[header];
+ assert.match(ai,/^[a-f0-9-]{36}$/); assert.notEqual(ai,ids[0]);
+ assert.equal((await headers('/v2/bank/answer/'))[header],ai);
+ assert.equal((await headers('/v2/feedback/'))[header],ai);
+ assert.equal((await headers('/v2/feedback/','GET'))[header],undefined);
+ assert.equal((await headers('/v2/feedback/other'))[header],undefined);
+ assert.equal((await headers('/v2/ai/jobs/12345678-1234-4123-8123-123456789abc','GET'))[header],ai);
+ assert.equal((await headers('/v2/ai/quota','GET'))[header],ai);
+ assert.equal((await headers('/v2/ai/quota','POST'))[header],undefined);
+ assert.equal((await headers('/v2/ai/jobs/invalid','GET'))[header],undefined);
+ for(const route of ['https://other.test/query/','/query/../query/','/v2/telemetry','/v2/answer/other','/v2/admin/','//query/'])
      assert.equal((await headers(route))[header],undefined);
  assert.equal((await headers('/query/','GET'))[header],undefined);
  assert.equal((await headers('/query/','POST','http://elsewhere.test/api'))[header],undefined);
  storage.get('quotaV1:'+api).expires=Date.now()-1;
  assert.notEqual((await headers())[header],ids[0]);
+ assert.equal((await headers('/v2/answer/'))[header],ai);
+ assert.equal((await headers('/v2/feedback/'))[header],ai);
+ await assert.rejects(policy.quotaHeaders('/v2/feedback/','POST',api,async()=>{throw Error('unavailable')},write));
+ await assert.rejects(headers('/v2/feedback/','POST','http://elsewhere.test/api'));
  const none=await policy.quotaHeaders('/query/','POST',api,async()=>{throw Error('unavailable')},write);
  assert.equal(none[header],undefined);
+});
+test('extension feedback omits even stale and development credentials for both report types',async()=>{
+ const calls=[], reads=[], storage={};
+ let listener;
+ const chrome={
+    runtime:{id:'assist',onMessage:{addListener:f=>listener=f}},
+    storage:{local:{get:async key=>{reads.push(key);return {[key]:storage[key]}},set:async data=>Object.assign(storage,data)}},
+ };
+ vm.runInNewContext(compile('src/utils/polyfill/extension/background.ts'),{
+    exports:{},chrome,URL,Headers,AbortSignal,
+    process:{env:{WELEARN_API_SERVER:api,COMPILE_PLATFORM:'welearn',WELEARN_DEV_TOKEN:'fixture'}},
+    require:id=>id==='@/metadata.json'?{default:{apiServer:api}}:policy,
+    fetch:async(url,init)=>{calls.push(init);return {ok:true,text:async()=>'{}'}},
+ });
+ for (const [scope,saved] of [['question','expired'],['app',token],['question','']]) {
+    storage['backendToken:'+api]=saved;
+    const payload={url:api+'/welearn/v2/feedback/',init:{method:'POST',body:JSON.stringify({scope}),
+        headers:{authorization:'injected',cookie:'injected','X-WELearn-Install':'forged'}}};
+    const response=await new Promise(done=>listener({type:'request',sessionSource:'content',sessionTarget:'background',payload},{id:'assist'},done));
+    assert.equal(response.payload.ok,true);
+    const id=storage['aiQuotaV1:'+api].id, request=calls.at(-1);
+    assert.equal(request.headers.get('x-welearn-install'),id);
+    assert.equal(request.credentials,'omit');
+    assert.equal(request.redirect,'error');
+    assert.ok(!request.headers.has('authorization') && !request.headers.has('cookie'));
+    assert.ok(!request.body.includes(id) && !JSON.stringify(response).includes(id));
+ }
+ assert.deepEqual([...new Set(reads)],['aiQuotaV1:'+api]);
+ assert.equal(new Set(calls.map(c=>c.headers.get('x-welearn-install'))).size,1);
 });
 test('extension injects its own ID, ignores page headers and never includes it in signed or foreign requests',async()=>{
  let listener;const seen=[],storage={};
@@ -100,6 +145,10 @@ test('extension injects its own ID, ignores page headers and never includes it i
  assert.ok(id && id!=='forged' && !JSON.stringify(response).includes(id));
  await send(api+'/welearn/collect/');assert.equal(seen[1].get('x-welearn-install'),id);
  await send('https://other.test/welearn/query/');assert.ok(!seen[2].has('x-welearn-install'));
+ await send(api+'/welearn/v2/answer/');
+ const install=seen[3].get('x-welearn-install'); assert.ok(install && install!==id && install!=='forged');
+ await send(api+'/welearn/v2/bank/answer/'); assert.equal(seen[4].get('x-welearn-install'),install);
  storage['backendToken:'+api]=token;
- await send(api+'/welearn/query/');assert.ok(!seen[3].has('x-welearn-install'));assert.ok(seen[3].has('authorization'));
+ await send(api+'/welearn/query/');assert.ok(!seen[5].has('x-welearn-install'));assert.ok(seen[5].has('authorization'));
+ await send(api+'/welearn/v2/answer/');assert.ok(!seen[6].has('x-welearn-install'));assert.ok(seen[6].has('authorization'));
 });

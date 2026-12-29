@@ -14,6 +14,9 @@ export function isBackendRequest(url: string, address: string, platform: string)
     const prefix = `${base.pathname.replace(/\/$/, '')}/${platform}/`;
     return target.origin === base.origin && !target.username && !target.password && target.pathname.startsWith(prefix);
 }
+export function isFeedbackPost(route: string, method: string) {
+    return method === 'POST' && (route === '/v2/feedback/' || route === '/v2/feedback');
+}
 
 // Installation quota only. Do not link this value to analytics, accounts or hardware.
 const day = 86_400_000;
@@ -32,22 +35,36 @@ export async function quotaHeaders(
     read: (key: string) => Promise<unknown>,
     write: (key: string, value: Bucket) => Promise<void>,
 ): Promise<Record<string, string>> {
-    if (method !== 'POST' || !/^\/(version|catalog|query|collect)\/$/.test(route) ||
-        !secureBackend(address)) return {};
-    const key = 'quotaV1:' + address;
+    const feedback = isFeedbackPost(route, method);
+    const stable = feedback || (method === 'GET' && route === '/v2/ai/quota') ||
+        (method === 'POST' && /^\/v2\/(bank\/)?answer\/$/.test(route)) ||
+        (method === 'GET' && /^\/v2\/ai\/jobs\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(route));
+    if (!stable && (method !== 'POST' || !/^\/(version|catalog|query|collect)\/$/.test(route))) return {};
+    if (!secureBackend(address)) {
+        if (feedback) throw new Error('反馈尚未确认保存，请保留内容后重试');
+        return {};
+    }
+    // Feedback retries and job polls can cross a daily reset. Neither uses the analytics ID.
+    const key = (stable ? 'aiQuotaV1:' : 'quotaV1:') + address;
+    function valid(value: unknown): value is Bucket {
+        const stored = value as Bucket | undefined;
+        return stable ? stored?.expires === 0 && typeof stored.id === 'string' && uuid.test(stored.id) : fresh(value);
+    }
     let work = initializations.get(key);
     if (!work) {
         work = (async () => {
             let value = await read(key);
-            if (!fresh(value)) {
-                await write(key, { id: crypto.randomUUID(), expires: Date.now() + day });
+            if (!valid(value)) {
+                await write(key, { id: crypto.randomUUID(), expires: stable ? 0 : Date.now() + day });
                 value = await read(key);
             }
-            return fresh(value) ? value.id : '';
+            return valid(value) ? value.id : '';
         })().finally(() => initializations.delete(key));
         initializations.set(key, work);
     }
-    // Old clients and browsers with disabled storage use the server's IP fallback.
+    // Storage failure keeps ordinary lookup available. Paid work requires a valid owner.
     const id = await work.catch(() => '');
+    // A userscript request without headers would also lose its anonymous transport flag.
+    if (feedback && !id) throw new Error('反馈尚未确认保存，请保留内容后重试');
     return id ? { 'X-WELearn-Install': id } : {};
 }

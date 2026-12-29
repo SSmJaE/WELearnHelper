@@ -1,10 +1,12 @@
 import { proxy, subscribe, useSnapshot } from "valtio";
 import { devtools } from "valtio/utils";
 
-import logger, { IRecord } from "../utils/logger";
-import { setValue } from "../utils/polyfill";
+import type { IRecord } from "../utils/logger";
+import { getValue, setValue } from "../utils/polyfill";
 import { IWELearnSettings, SectionSetting } from "../utils/setting";
 import { ICommonSettings } from "../utils/setting/common";
+
+export type SettingsSection = "user" | "practice" | "writing" | "exam" | "time" | "ui";
 
 class Store {
     visibility = {
@@ -29,10 +31,8 @@ class Store {
         this.position[key] = value;
     }
 
-    tabIndex: number = 0;
-    setTabIndex(index: number) {
-        this.tabIndex = index;
-    }
+    settingsSection: SettingsSection = "practice";
+    settingsSaveFailed = false;
 
     userSettings = {} as IWELearnSettings & ICommonSettings;
     sectionSettings: SectionSetting<IWELearnSettings & ICommonSettings>[] = [];
@@ -73,6 +73,8 @@ class Store {
         }
     }
 
+    // Live controls are scoped to the open page. Never persist them with user settings.
+    queryControl?: { stop: () => void; expected: number };
     logs: IRecord[] = [];
     clearLogs(remain?: number) {
         if (remain) {
@@ -103,12 +105,34 @@ devtools(store, {
     name: "store",
 });
 
-subscribe(store.userSettings, async () => {
-    await setValue("userSettings", store.userSettings);
-    logger.debug("userSettings已持久化");
-});
+// The host and course frame can both write settings. Hydration is read-only,
+// and a timer update must not replace unrelated edits from the other frame.
+let pending = Promise.resolve();
+export function persistSettings() {
+    let unsaved: Partial<typeof store.userSettings> = {};
+    return subscribe(store.userSettings, operations => {
+        const changes = Object.fromEntries(operations.map(([, [key]]) =>
+            [key, store.userSettings[key as keyof typeof store.userSettings]]));
+        if ("autoCourseRun" in changes || "autoSolve" in changes) {
+            changes.autoCourseRun = store.userSettings.autoCourseRun;
+            changes.autoSolve = store.userSettings.autoSolve;
+        }
+        const fixed = store.userSettings.refreshIntervalFixed;
+        pending = pending.then(async () => {
+            Object.assign(unsaved, changes);
+            const current = await getValue<Partial<typeof store.userSettings> & { shareCourseReferences?: boolean }>("userSettings", {});
+            const updated = { ...current, ...unsaved };
+            if (updated.refreshIntervalFixed === undefined && "refreshIntervalMax" in unsaved)
+                updated.refreshIntervalFixed = fixed;
+            delete updated.shareCourseReferences;
+            await setValue("userSettings", updated);
+            unsaved = {};
+            store.settingsSaveFailed = false;
+        }).catch(() => { store.settingsSaveFailed = true; });
+    });
+}
 
 export const CONSTANT = {
-    QUERY_INTERVAL: 2000,
+    QUERY_INTERVAL: 1000,
     DEBUG_MODE: false,
 } as const;

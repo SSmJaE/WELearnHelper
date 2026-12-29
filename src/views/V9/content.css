@@ -1,0 +1,15 @@
+/* Content always stays in the opening book or the separate About sheet. */
+#eocs-helper .wl9 .bulletins {display:grid; gap:9px; margin:0 0 12px;min-width:0}
+#eocs-helper .wl9 .folio-paper .bulletins {margin:15px 1px 0}
+#eocs-helper .wl9 .bulletin {position:relative; padding:4px 0 4px 13px; border-left:2px solid #84b5ce; overflow-wrap:anywhere; font-size:14px;line-height:1.62}
+#eocs-helper .wl9 .bulletin strong {color:#194c71;font-weight:660;letter-spacing:.01em}
+#eocs-helper .wl9 .bulletin a {margin-left:12px;display:inline-block;white-space:nowrap}
+#eocs-helper .wl9 .bulletin p {margin:2px 0 0;white-space:pre-line;font-size:14px;color:#375569;line-height:1.59}
+#eocs-helper .wl9 .bulletin[data-level=recommended] {border-color:#258374}
+#eocs-helper .wl9 .bulletin[data-level=recommended] strong {color:#09695e}
+#eocs-helper .wl9 .bulletin[data-level=important] {border-color:#db873d;background:linear-gradient(100deg,#fff2e4,transparent);padding-block:7px}
+#eocs-helper .wl9 .bulletin[data-level=important] strong {color:#974017}
+#eocs-helper .wl9 .startBook .preface p>span {overflow-wrap:anywhere;min-width:0}
+#eocs-helper .wl9 .startBook .preface .starWord {white-space:normal}
+#eocs-helper .wl9 .startBook .preface .starWord a {word-break:keep-all;overflow-wrap:anywhere}
+#eocs-helper .wl9 #aux .folio-paper {min-height:0;overflow:auto}

@@ -8,21 +8,31 @@ import request from "@utils/polyfill/request";
 import { setValue } from "../utils/polyfill";
 import { backendErrorToString, perSession, requestErrorHandler } from "./decorators";
 import { ICommonResponse } from "./types";
-import { completeBankAnswers } from './bank-answer-completion';
+import { completeBankAnswers, needsSupplement } from './bank-answer-completion';
+import { reviseAnswer } from './exercise-answers';
+import { queryDom } from './compact-query';
 import { currentProvenance } from '../projects/welearn/provenance';
+import { acceptVersion, checkContent } from './client-content';
 
 export interface IQuestionWithAnswer {
     question_id: string;
     question_type: number;
+    choice_proof?: string;
+    question_text?: string;
+    context_text?: string;
+    options_mapping?: Record<string, string>;
     answer_id?: string;
     answer_text?: string;
     answer_text_gpt?: string;
     key?: string;
+    page_key?: string;
     answer_source?: string;
     answer_version?: string;
     answer_option_index?: number;
     ai_error?: string;
+    ai_status?: number;
     ai_attempted?: boolean;
+    ai_delivery?: 'new' | 'reuse';
     options?: string[];
 }
 
@@ -34,25 +44,27 @@ interface IGetCourseCatalog {
     app: string[];
 }
 
-type ICheckVersionReturn = ICommonResponse<string[]>;
+type ICheckVersionReturn = ICommonResponse<string[]> & {content?:unknown};
 type IQueryByTaskIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IQueryByQuestionIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
-type IQueryByDomStringResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IGetCourseCatalogResponse = ICommonResponse<IGetCourseCatalog>;
 
 enum QueryTypes {
     queryByTaskId,
     queryByQuestionId,
-    queryByDomString,
 }
 
 export class WELearnAPI {
     @requestErrorHandler("脚本版本查询异常")
-    @perSession("LAST_CHECK_DATE")
     static async checkVersion() {
+        return checkContent(() => WELearnAPI.loadVersion());
+    }
+
+    private static async loadVersion() {
         const response = await request.post<ICheckVersionReturn>("/version/", {
             body: {
                 version: metadata.projects.welearn.version,
+                content_schema: 1,
             },
         });
 
@@ -62,8 +74,9 @@ export class WELearnAPI {
             throw new Error(backendErrorToString(returnJson.error));
         } else {
             // Earlier servers sent a maintenance note through the public version route.
-            const messages = returnJson.data.filter(message => !message.startsWith('题库服务；AI 输出为候选答案'));
-            for (const message of messages) logger.info({ content: message });
+            const messages = (Array.isArray(returnJson.data) ? returnJson.data : [])
+                .filter(message => typeof message === 'string' && !message.startsWith('题库服务；AI 输出为候选答案'));
+            acceptVersion({data:messages,content:returnJson.content});
             await setValue("VERSION_INFO", messages);
         }
     }
@@ -114,17 +127,14 @@ export class WELearnAPI {
         }
     }
 
-    @requestErrorHandler("答案查询失败")
-    static async queryByDomString(domString: string, options: { allowAI?: boolean; signal?: AbortSignal } = {}) {
-        const response = await request.post<IQueryByDomStringResponse>("/query/", {
-            body: {
-                query_type: QueryTypes.queryByDomString,
-                dom_string: domString,
-                provenance: currentProvenance(),
-            },
-        });
+    // The page owns the error row and discards late failures after navigation.
+    static completeBankAnswers = completeBankAnswers;
+    static reviseAnswer = reviseAnswer;
+    static needsSupplement = needsSupplement;
 
-        const returnJson = await response.json();
+    static async queryByDomString(domString: string, options: { allowAI?: boolean; signal?: AbortSignal } = {}) {
+        const returnJson = await queryDom(domString, options.signal);
+        options.signal?.throwIfAborted();
 
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));

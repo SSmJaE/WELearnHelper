@@ -1,4 +1,4 @@
-import "@src/projects/welearn/initial";
+import { startVersionUpdates } from "@src/projects/welearn/initial";
 import { initializeExercise } from '@src/projects/welearn/exercise/initial';
 import { initializeTime } from '@src/projects/welearn/time/initial';
 import "@icon-park/react/styles/index.css";
@@ -42,6 +42,7 @@ function initialize() {
         return;
     }
 
+    startVersionUpdates();
     createRoot(
         (() => {
             const app = document.createElement("div");

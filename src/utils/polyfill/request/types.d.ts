@@ -11,6 +11,7 @@ export type CustomRequestInit = {
 export interface RequestMessagePayload {
     text: string;
     ok: boolean;
+    status?: number;
 }
 
 export interface CustomRequestResponse<T = any> {
