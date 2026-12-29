@@ -12,6 +12,7 @@ import { completeBankAnswers, needsSupplement } from './bank-answer-completion';
 import { reviseAnswer } from './exercise-answers';
 import { queryDom } from './compact-query';
 import { currentProvenance } from '../projects/welearn/provenance';
+import { acceptVersion, checkContent } from './client-content';
 
 export interface IQuestionWithAnswer {
     question_id: string;
@@ -43,7 +44,7 @@ interface IGetCourseCatalog {
     app: string[];
 }
 
-type ICheckVersionReturn = ICommonResponse<string[]>;
+type ICheckVersionReturn = ICommonResponse<string[]> & {content?:unknown};
 type IQueryByTaskIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IQueryByQuestionIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IGetCourseCatalogResponse = ICommonResponse<IGetCourseCatalog>;
@@ -55,11 +56,15 @@ enum QueryTypes {
 
 export class WELearnAPI {
     @requestErrorHandler("脚本版本查询异常")
-    @perSession("LAST_CHECK_DATE")
     static async checkVersion() {
+        return checkContent(() => WELearnAPI.loadVersion());
+    }
+
+    private static async loadVersion() {
         const response = await request.post<ICheckVersionReturn>("/version/", {
             body: {
                 version: metadata.projects.welearn.version,
+                content_schema: 1,
             },
         });
 
@@ -69,8 +74,9 @@ export class WELearnAPI {
             throw new Error(backendErrorToString(returnJson.error));
         } else {
             // Earlier servers sent a maintenance note through the public version route.
-            const messages = returnJson.data.filter(message => !message.startsWith('题库服务；AI 输出为候选答案'));
-            for (const message of messages) logger.info({ content: message });
+            const messages = (Array.isArray(returnJson.data) ? returnJson.data : [])
+                .filter(message => typeof message === 'string' && !message.startsWith('题库服务；AI 输出为候选答案'));
+            acceptVersion({data:messages,content:returnJson.content});
             await setValue("VERSION_INFO", messages);
         }
     }

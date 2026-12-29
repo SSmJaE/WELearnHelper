@@ -11,7 +11,8 @@ import { timeStatus } from '../../projects/welearn/time/status';
 import { useSnapshot } from 'valtio';
 import { TimeStatus } from '../Log/TimeStatus';
 import { Icon, Instrument, Wordmark } from './Art';
-import { Opening, SideSheet, useEdition, versionMessage, type Sheet } from './Book';
+import { SideSheet, versionMessage, type Sheet } from './Book';
+import { Opening, useBulletins, usePauseReason } from './Content';
 import { Answers, status } from './Answers';
 import { Toast, Tooltip, useDock, type Notice } from './Viewport';
 import { useShellMotion } from './ShellMotion';
@@ -21,7 +22,8 @@ import fonts from './fonts.css?raw';
 import panel from './panel.css?raw';
 import ui from './layout.css?raw';
 
-const css = fonts + panel + ui;
+import bulletins from './content.css?raw';
+const css = fonts + panel + ui + bulletins;
 const quotaPattern = /AI 补答次数已用完|AI 补答额度|AI 补答暂|AI 补答繁忙|AI 补答.*上限/;
 const exam = /\/test\//i.test(location.pathname);
 function message(r: IRecord) {
@@ -50,14 +52,14 @@ export function Assistant() {
     const [sheet, open] = useState<Sheet>();
     const [notice, notify] = useState<Notice>();
     useQuotaReminders(userSettings.aiReminders !== false && !!userSettings.backendAnswers, notify);
-    const [read, markRead] = useState<string>();
+    const pauseReason = usePauseReason();
     const peek = useRef<number>(), leaving = useRef<number>();
     const config = visibility.config;
     const clear = useCallback(() => notify(undefined), []);
     const rows = useMemo(()=>logs.filter(r => r.type === 'question') as IQuestionRecord[],[logs]);
     const opening = !rows.length;
     const items = logs.filter(r => r.type !== 'question') as IRecord[];
-    const latest = useEdition(items.map(r => typeof r.content === 'string' ? r.content : ''));
+    const content = useBulletins(opening, sheet === 'about', !config && !mini);
     const action = items.find(r => r.action?.length);
     const upload = action?.action?.[0]?.children === '上传答案';
     const banners = items.filter(r => r !== action && message(r));
@@ -77,7 +79,6 @@ export function Assistant() {
     function hold() { stopPeek(); }
     function panelState(next?: Sheet) {
         stopPeek();
-        if (next === 'about') markRead(latest);
         if (next !== undefined) store.setVisibility('config', false);
         open(next && typeof next === 'object' && !Object.keys(next).length ? targetOf() : next);
     }
@@ -129,7 +130,7 @@ export function Assistant() {
         // A new job consuming the final slot already emitted its own reminder.
         if (quota?.startsWith('你今天的 AI 补答次数已用完') && currentQuota()?.remaining === 0) return;
         if (quota && (!quota.includes('次数已用完') || userSettings.aiReminders !== false))
-            notify({text: 'AI 补答暂停', detail: quota, tone:'warn'});
+            notify({text: 'AI 补答暂停', detail: /暂时关闭|已暂停/.test(quota) && pauseReason ? pauseReason : quota, tone:'warn'});
     }, [quota, userSettings.aiReminders]);
     const lastBanner = banners[banners.length - 1];
     useEffect(() => {
@@ -154,7 +155,7 @@ export function Assistant() {
                 <div className="head" onPointerDown={e => drag.start(e)}>
                     <h2><Wordmark/></h2>
                     {instruments.map(([name, title, controls]) => <button key={name}
-                        className={'icon instrument' + (name === 'about' && latest && latest !== read ? ' unread' : '')}
+                        className={'icon instrument' + (name === 'about' && content.unread ? ' unread' : '')}
                         data-do={name} data-tip={title} aria-label={title} aria-controls={controls}
                         aria-expanded={name === 'about' ? sheet === 'about' || sheet === 'peek' : name === 'settings' ? config : undefined}
                         onMouseEnter={() => {
@@ -168,7 +169,7 @@ export function Assistant() {
                         }}><Instrument name={name}/></button>)}
                 </div>
                 <div className={'sessionArea' + (opening ? ' welcome' : '')}>
-                    {opening && <Opening latest={latest}/>}
+                    {opening && <Opening data={content.front}/>}
                     {opening && <Logs banners={banners}/>}
                     {opening && action && <div className="launchRow">
                         <div><strong>{upload ? '已进入答案解析页' : exam ? '检测到当前位于测试页面' : '已进入课程练习'}</strong>
@@ -195,7 +196,7 @@ export function Assistant() {
             {['left','right','bottom','corner'].map(edge => <div key={edge} className="sizer" data-size={edge}
                 onPointerDown={e => drag.start(e,edge)}/>)}
         </aside>
-        {sheet && <SideSheet anchor={dock} open={panelState} sheet={sheet} latest={latest} opening={opening} course={course}
+        {sheet && <SideSheet anchor={dock} open={panelState} sheet={sheet} data={content.all} opening={opening} course={course}
             leave={leave} hold={hold} hidden={config || mini}/>}
         <ConfigPanel/>
         {notice && <Toast notice={notice} close={clear} anchor={dock}/>}

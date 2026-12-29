@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { getValue, setValue } from '@utils/polyfill';
 import { currentQuota, quotaNote, quotaPercent, refreshQuota, resetTime, watchQuota } from '@src/api/ai-quota';
 import type { Notify } from '../V9/Viewport';
+import { usePauseReason } from '../V9/Content';
 
 export function QuotaLine() {
+    const pause = usePauseReason();
     const [quota, setQuota] = useState(currentQuota);
     const [loading, setLoading] = useState(true);
     useEffect(() => {
@@ -39,7 +41,7 @@ export function QuotaLine() {
         : undefined;
     const low = quota?.remaining !== null && quota?.remaining !== undefined && quota.remaining <= 1;
     return <div className="line quotaLine">
-        <div><strong>今日个人剩余</strong><span role="status">{quota ? quotaNote(quota) :
+        <div><strong>今日个人剩余</strong><span role="status">{quota ? (quota.state==='disabled' && pause || quotaNote(quota)) :
             loading ? '正在读取…' : '暂时无法读取次数。'}</span></div>
         {quota && typeof percent === 'number' ?
             <button type="button" className={'quotaRing' + (low ? ' last' : '')}

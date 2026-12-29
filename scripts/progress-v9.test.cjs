@@ -61,6 +61,7 @@ function fixture(t, html, replies = [], ai = true) {
     });
     const bank = load('api/bank-answer-completion', { './exercise-answers': answers });
     const api = load('api/welearn', {
+        './client-content': {},
         './exercise-answers': answers,
         '@/metadata.json': {}, '@utils/logger': logger, '@utils/polyfill/request': {}, '../utils/polyfill': {},
         './decorators': { requestErrorHandler: () => () => {}, perSession: () => () => {} },

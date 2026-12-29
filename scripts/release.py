@@ -70,7 +70,8 @@ def validate(dest, project, key):
     check(script.stat().st_size < 2_000_000, "userscript too large")
     for label, expected in {"name": [project["name"]], "namespace": [project["namespace"]],
                             "version": [version], "connect": ["47.100.166.53"],
-                            "match": project["matches"], "grant": ["GM_getValue", "GM_setValue",
+                            # Local script metadata identifies the distribution site for update notices.
+                            "match": project["matches"], "grant": ["GM_getValue", "GM_info", "GM_setValue",
                             "GM_xmlhttpRequest", "unsafeWindow"]}.items():
         found = re.findall(r"^//\s+@" + label + r"\s+(.+?)\s*$", header, re.M)
         check(sorted(found) == sorted(expected), f"wrong @{label}")

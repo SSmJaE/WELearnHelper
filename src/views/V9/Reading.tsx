@@ -3,6 +3,7 @@ import { useStore } from '@store';
 import type { IQuestionContent } from '@utils/logger';
 import { currentQuota, quotaNote, refreshQuota, watchQuota } from '@src/api/ai-quota';
 import { Icon } from './Art';
+import { usePauseReason } from './Content';
 
 export type DraftPair = {
     prior: Pick<IQuestionContent, 'answerText' | 'feedback'>;
@@ -52,6 +53,7 @@ export function DraftTools({ question, pair, pending, locked, change, generate }
         return () => clearTimeout(timer);
     }, [quota?.reset_at, enabled]);
     const label = question.revision?.label === '再写一篇' ? '换一稿' : question.revision?.label;
+    const pause = usePauseReason();
     const reason = !enabled ? 'AI 已关闭' : quota && ({personal:'次数已用完', global:'全站次数已用完', disabled:'生成已暂停', available:''})[quota.state];
     const blocked = !!reason || locked;
     return <div className="draftNav">
@@ -59,7 +61,7 @@ export function DraftTools({ question, pair, pending, locked, change, generate }
             {pair.older ? '下一稿 ›' : '‹ 上一稿'}</button>}
         <span>第 {pair ? pair.number - Number(pair.older) : 1} 稿</span>
         {!pair?.older && <button type="button" className="reviseDraft" aria-disabled={blocked}
-            data-tip={!enabled ? '可在设置的「用户」中开启 AI 补答。' : reason && quota ? quotaNote(quota) : undefined}
+            data-tip={!enabled ? '可在设置的「用户」中开启 AI 补答。' : reason && quota ? (quota.state==='disabled' && pause || quotaNote(quota)) : undefined}
             onClick={e => { if (!blocked) generate(e.currentTarget); }}>
             <Icon name="loop" size={13}/>{pending || reason || (label + (quota?.limit === null ? '' : ' · 1 次'))}
         </button>}
