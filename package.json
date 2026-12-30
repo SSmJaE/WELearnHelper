@@ -20,9 +20,9 @@
     "@floating-ui/react": "^0.20.1",
     "@icon-park/react": "^1.4.2",
     "@react-spring/web": "^9.7.1",
-    "ahooks": "^3.7.6",
-    "lodash": "^4.17.21",
-    "query-string": "^8.1.0",
+    "ahooks": "^3.11.0",
+    "lodash": "^4.18.1",
+    "query-string": "^9.5.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-draggable": "^4.4.5",
@@ -47,7 +47,8 @@
   },
   "pnpm": {
     "overrides": {
-      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
+      "vite-plugin-monkey@2.12.1>htmlparser2": "11.0.0"
     }
   }
 }
