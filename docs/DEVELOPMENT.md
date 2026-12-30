@@ -28,7 +28,15 @@ python scripts/release.py --verify
 ## 发布
 
 1. 在[版本说明](RELEASE.md)里按 Features 和 Bug Fixes 列出变化，每条链接到相应提交，原样追加到[更新日志](CHANGELOG.md)。在有完整历史的仓库运行 `python scripts/check-release-notes.py`，再核对权限、脚本头和升级顺序。检查 `SHA256SUMS`，用待发布的两份文件完成实装验证。
-2. GitHub Actions 只运行测试、打包和上传构建产物。将通过验证的 `master` 合并提交作为发布目标，在 GitHub Releases 创建草稿。附上 `.user.js` 和 `.crx.zip` 原文件，核对发布说明后发布。
-3. 确认 GitHub 最新正式版指向目标版本。再运行 [MyUserScripts 同步工作流](https://github.com/SSmJaE/MyUserScripts/actions/workflows/main.yml)，核对 [固定脚本](https://github.com/SSmJaE/MyUserScripts/blob/master/release/WELearnHelper.user.js) 与正式版字节相同。
-4. 分别检查 [Greasy Fork 398601](https://greasyfork.org/zh-CN/scripts/398601) 和 [脚本猫 174](https://scriptcat.org/zh-CN/script-show-page/174)。在原条目更新并检查实际安装文件，避免重复创建脚本。比较 Greasy Fork 版本时仅忽略网站加入的 `@downloadURL` 和 `@updateURL` 两行。浏览器管理器的自动更新还受安装来源及本机设置影响。
-5. 若发现问题，先停止后续分发并保留原始产物。已推送的脚本需要用更高的修复版本更新，单纯下架无法让已安装的版本自动降级。
+2. 从通过验收的 `master` 合并提交创建 Release 草稿。上传本次验收的 `.user.js` 和 `.crx.zip`，核对发布说明后再发布。普通推送和 PR 只测试与打包。
+3. [正式脚本分发](../.github/workflows/distribute.yml)只跟随最新正式版。它校验版本、脚本身份、文件大小和 SHA-256，把原附件写到独立的 [dist 分支](https://github.com/SSmJaE/WELearnHelper/tree/dist)。禁止把该分支合回源码，也不要在源码分支另存一份构建结果。GitHub Actions 中用默认 `GITHUB_TOKEN` 创建 Release 不会触发下游发布事件，此时在 `master` 手动运行分发工作流，先核对再勾选更新。
+4. [Greasy Fork 398601](https://greasyfork.org/zh-CN/scripts/398601) 和 [脚本猫 174](https://scriptcat.org/zh-CN/script-show-page/174) 在原条目同步[固定地址](https://raw.githubusercontent.com/SSmJaE/WELearnHelper/dist/WELearnHelper.user.js)。核对站点更新元数据和实际下载内容。Greasy Fork 仅允许增加指向原条目的两行更新地址。用户本机自动更新还取决于安装来源和管理器设置。
+5. 站点同步延迟时先看推送投递记录，再重跑只读检查。如需手动恢复，在同一份已验收的正式附件上重跑分发。相同内容不产生新提交，拒绝同版本改包和降级。已分发的错误版本用更高的修复版本替代。
+
+以下示例换成当次正式版标签。第一条只显示预期变动。第二条适用于获准写入分支的维护者。最后一条只在全部通过时写入新的核验文件。
+
+```sh
+python scripts/release_channel.py v1.3.0
+python scripts/release_channel.py v1.3.0 --apply
+python scripts/check_distribution.py v1.3.0 --receipt distribution-1.json
+```
