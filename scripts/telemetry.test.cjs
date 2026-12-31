@@ -237,9 +237,24 @@ test('banked cloze uses the actual select values and emits input and change for 
     } finally { f.window.close(); }
 });
 
+test('a word bank without identifiers binds each blank to its own menu in document order', async () => {
+    const f = selectBank();
+    try {
+        for (const node of f.menus) {
+            node.removeAttribute('id');
+            node.removeAttribute('data-qnum');
+        }
+        f.menus[1].options[1].value = 'local-ice';
+        await f.bind().solveThis('B、A');
+        assert.deepEqual(f.menus.map(x => x.value), ['42','local-ice']);
+    } finally { f.window.close(); }
+});
+
 test('banked cloze rejects mixed widgets, changed menus and ambiguous slots before the first write', () => {
     for (const change of [
         f => f.menus[1].id = 'sl_1', f => f.menus[1].dataset.qnum = '4',
+        f => { f.menus[0].removeAttribute('id'); f.menus[0].removeAttribute('data-qnum'); },
+        f => f.menus.forEach(menu => menu.removeAttribute('id')),
         f => f.menus[1].multiple = true, f => f.menus[1].options[1].disabled = true,
         f => f.menus[1].options[2].value = '17', f => f.menus[1].options[1].textContent = 'A) altered',
         f => f.menus[1].remove(), f => f.q.answer_text_gpt = 'B、Z', f => f.q.options.reverse(),

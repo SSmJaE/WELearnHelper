@@ -156,8 +156,11 @@ function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: numb
         const bank = type === 2 && total === 1 && /^txt_[A-F0-9]{64}$/.test(question.question_id);
         const hashedBank = bank && inputs.every(control => /^txt_\d+$/.test(control.id)) &&
             new Set(inputs.map(control => control.id)).size === inputs.length;
+        // Some versions omit both identifiers throughout a single hashed word-bank question.
+        // For those the order is the DOM order. Mixed or partial numbering cannot be trusted.
+        const unnumbered = selects.every(control => !control.id && !control.hasAttribute('data-qnum'));
         const selectBank = bank && !inputs.length && selects.every((control, i) => !control.multiple &&
-            control.id === 'sl_' + (i + 1) && control.dataset.qnum === String(i + 1));
+            (unnumbered || (control.id === 'sl_' + (i + 1) && control.dataset.qnum === String(i + 1))));
         const inputBank = (numbered || hashedBank) && inputs.every(control => control.type === 'text');
         if (!controls.length || !(selects.length ? selectBank : inputBank))
             throw new BindingFailure('填空控件编号不完整或不连续', controls.length ? 'error' : 'missing');
