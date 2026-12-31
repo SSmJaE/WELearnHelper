@@ -92,6 +92,22 @@ class BindingFailure extends Error {
     constructor(message: string, readonly reason: Result<'bind'>) { super(message); }
 }
 
+// The parser may have seen Youdao's appended gloss, whereas native menus contain only the word.
+// Only discard a direct, linked gloss on a clone. Ordinary inline course text stays significant.
+function bankLabel(node: HTMLElement, dropdown: boolean) {
+    const raw = nativeText(node);
+    const key = node.getAttribute('yd-root-id');
+    if (!dropdown || !key || node.getAttribute('dy-tran-visited') !== 'youdao' || node.children.length !== 1)
+        return { raw, plain: raw };
+    const gloss = node.firstElementChild!;
+    if (!gloss.matches('font.yd-translate-container[dy-tran-visited="youdao"]') ||
+        gloss.getAttribute('yd-parent-id') !== key || gloss.querySelector('select,input,textarea,button'))
+        return { raw, plain: raw };
+    const copy = node.cloneNode(true) as HTMLElement;
+    copy.firstElementChild!.remove();
+    return { raw, plain: nativeText(copy) };
+}
+
 /** Each blank on a select-based page has its own option values. Validate the whole menu first. */
 function bankSelectValue(control: HTMLSelectElement, texts: string[], letter: string) {
     const menu = Array.from(control.options).filter(option => option.value || compact(option.textContent));
@@ -166,9 +182,12 @@ function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: numb
             throw new BindingFailure('填空控件编号不完整或不连续', controls.length ? 'error' : 'missing');
         let values = blankValues(answer, controls.length);
         if (type === 2) {
-            const options = nativeControls<HTMLElement>(item, '.test_sty_5 span').map(node => /^\s*([A-Z])\)\s*(.+?)\s*$/.exec(nativeText(node)));
+            const labels = nativeControls<HTMLElement>(item, '.test_sty_5 span').map(node => bankLabel(node, !!selects.length));
+            const options = labels.map(label => /^\s*([A-Z])\)\s*(.+?)\s*$/.exec(label.plain));
             if (!question.options?.length || options.length !== question.options.length || options.some((match, i) =>
-                !match || match[1] !== String.fromCharCode(65 + i) || compact(match[2]) !== compact(question.options![i].replace(/^\s*[A-Z]\)\s*/, ''))))
+                !match || match[1] !== String.fromCharCode(65 + i) ||
+                ![labels[i].raw, labels[i].plain].some(label =>
+                    compact(label.slice(2)) === compact(question.options![i].replace(/^\s*[A-Z]\)\s*/, '')))))
                 throw new Error('当前词库与查询结果不一致');
             const texts = options.map(match => compact(match![2]));
             if (new Set(texts).size !== texts.length) throw new Error('词库存在重复选项');

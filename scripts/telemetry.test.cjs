@@ -250,6 +250,44 @@ test('a word bank without identifiers binds each blank to its own menu in docume
     } finally { f.window.close(); }
 });
 
+test('a linked Youdao gloss does not replace the native menu word or change the page', async () => {
+    for (const translated of [true, false]) {
+        const f = selectBank();
+        try {
+            const term = f.item.querySelector('span');
+            term.setAttribute('dy-tran-visited', 'youdao');
+            term.setAttribute('yd-root-id', 'one');
+            term.insertAdjacentHTML('beforeend', '<font dy-tran-visited="youdao" class="yd-translate-container" yd-parent-id="one"> 冰</font>');
+            if (translated) f.q.options[0] = 'ice 冰';
+            await f.bind().solveThis('B、A');
+            assert.deepEqual(f.menus.map(x => x.value), ['42','17']);
+            assert.equal(term.textContent, 'A) ice 冰');
+        } finally { f.window.close(); }
+    }
+});
+
+test('a mismatched gloss, modified native word or unrelated suffix still prevents filling', () => {
+    for (const change of [
+        el => el.firstElementChild.setAttribute('yd-parent-id', 'other'),
+        el => el.firstChild.nodeValue = 'A) fog',
+        el => el.firstElementChild.removeAttribute('class'),
+        el => el.removeAttribute('dy-tran-visited'),
+        el => el.append(' additional text'),
+    ]) {
+        const f = selectBank();
+        try {
+            const term = f.item.querySelector('span');
+            term.setAttribute('dy-tran-visited', 'youdao');
+            term.setAttribute('yd-root-id', 'one');
+            term.insertAdjacentHTML('beforeend', '<font dy-tran-visited="youdao" class="yd-translate-container" yd-parent-id="one"> 冰</font>');
+            change(term);
+            f.q.options[0] = term.textContent.slice(3);
+            assert.equal(f.bind().couldSolve, false);
+            assert.deepEqual(f.menus.map(x => x.value), ['', '']);
+        } finally { f.window.close(); }
+    }
+});
+
 test('banked cloze rejects mixed widgets, changed menus and ambiguous slots before the first write', () => {
     for (const change of [
         f => f.menus[1].id = 'sl_1', f => f.menus[1].dataset.qnum = '4',
