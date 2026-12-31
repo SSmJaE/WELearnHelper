@@ -42,7 +42,7 @@ function fingerprint(item: HTMLElement) {
     copy.querySelectorAll(overlays + ',script,style').forEach(node => node.remove());
     copy.querySelectorAll('textarea,[id^="spWordCount_"]').forEach(node => node.textContent = '');
     const attributes = (node: Element) => Array.from(node.attributes)
-        .filter(a => ['id','name','type','for','form','required','readonly','disabled','maxlength','multiple','onclick','oninput','onchange'].includes(a.name)
+        .filter(a => ['id','name','type','for','form','required','readonly','disabled','maxlength','multiple','onclick','oninput','onchange','data-qnum'].includes(a.name)
             || /^(?:data-)?ng-/.test(a.name))
         .sort((a,b) => a.name.localeCompare(b.name)).map(a => [a.name,a.value]);
     const controls = Array.from(copy.querySelectorAll<Control>('input,textarea,select'));
@@ -92,6 +92,20 @@ class BindingFailure extends Error {
     constructor(message: string, readonly reason: Result<'bind'>) { super(message); }
 }
 
+/** Each blank on a select-based page has its own option values. Validate the whole menu first. */
+function bankSelectValue(control: HTMLSelectElement, texts: string[], letter: string) {
+    const menu = Array.from(control.options).filter(option => option.value || compact(option.textContent));
+    if (menu.length !== texts.length || new Set(menu.map(o => o.value)).size !== menu.length ||
+        menu.some((option, i) => {
+            const pair = /^\s*([A-Z])\)\s*(.+?)\s*$/.exec(nativeText(option));
+            return !option.value.trim() || !pair || pair[1] !== String.fromCharCode(65 + i) || compact(pair[2]) !== texts[i];
+        })) throw new BindingFailure('当前词库与查询结果不一致', 'ambiguous');
+    const target = menu[letter.charCodeAt(0) - 65];
+    if (!target || target.disabled || target.parentElement?.matches('optgroup[disabled]'))
+        throw new BindingFailure('答题控件已失效、只读或不可用', 'missing');
+    return target.value;
+}
+
 function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: number, total: number, answer: string): Plan {
     if (!answer.trim() || question.answer_source === 'conflict') throw new Error('没有可填写的确定答案');
     const type = question.question_type;
@@ -134,12 +148,18 @@ function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: numb
         return { controls, values: [answer] };
     }
     if ([2, 5, 6].includes(type)) {
-        const controls = nativeControls<HTMLInputElement>(item, 'input[id^="txt_"]');
-        const numbered = controls.length > 0 && controls.every((control, i) => control.id === `${question.question_id}_${i + 1}`);
+        const inputs = nativeControls<HTMLInputElement>(item, 'input[id^="txt_"]');
+        const selects = type === 2 ? nativeControls<HTMLSelectElement>(item, 'select') : [];
+        const controls: Control[] = selects.length ? selects : inputs;
+        const numbered = inputs.length > 0 && inputs.every((control, i) => control.id === `${question.question_id}_${i + 1}`);
         // New banked-cloze pages identify native inputs by visible question number; the parser hashes the entire prompt.
-        const hashedBank = type === 2 && total === 1 && /^txt_[A-F0-9]{64}$/.test(question.question_id) &&
-            controls.every(control => /^txt_\d+$/.test(control.id)) && new Set(controls.map(control => control.id)).size === controls.length;
-        if (!controls.length || controls.some(control => control.type !== 'text') || !numbered && !hashedBank)
+        const bank = type === 2 && total === 1 && /^txt_[A-F0-9]{64}$/.test(question.question_id);
+        const hashedBank = bank && inputs.every(control => /^txt_\d+$/.test(control.id)) &&
+            new Set(inputs.map(control => control.id)).size === inputs.length;
+        const selectBank = bank && !inputs.length && selects.every((control, i) => !control.multiple &&
+            control.id === 'sl_' + (i + 1) && control.dataset.qnum === String(i + 1));
+        const inputBank = (numbered || hashedBank) && inputs.every(control => control.type === 'text');
+        if (!controls.length || !(selects.length ? selectBank : inputBank))
             throw new BindingFailure('填空控件编号不完整或不连续', controls.length ? 'error' : 'missing');
         let values = blankValues(answer, controls.length);
         if (type === 2) {
@@ -160,6 +180,7 @@ function buildPlan(item: HTMLElement, question: IQuestionWithAnswer, index: numb
                 if (index < 0) throw new Error('填空答案不对应当前词库');
                 return String.fromCharCode(65 + index);
             });
+            if (selects.length) return { controls, values: selects.map((c, i) => bankSelectValue(c, texts, values[i])) };
         }
         return { controls, values };
     }

@@ -206,6 +206,64 @@ test('manual query, repeat query and model readback use final outcomes once', as
     }
 });
 
+function selectBank() {
+    const { JSDOM } = require('jsdom');
+    const choice = '<option value=""></option><option value="17">A) ice</option><option value="42">B) rain</option>';
+    const { window } = new JSDOM('<section><div class="test_sty_5"><span>A) ice</span><span>B) rain</span></div>' +
+        '<select id="sl_1" data-qnum="1">' + choice + '</select><select id="sl_2" data-qnum="2">' + choice + '</select></section>');
+    const { document, location, Event, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement } = window;
+    const context = { window, document, location, Event, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, Error, AbortController };
+    const { createExamBindings } = load('projects/welearn/exam/bindings', context, {
+        '../exercise/controls': load('projects/welearn/exercise/controls', context), '@api/telemetry': fixture().telemetry });
+    const item = document.querySelector('section');
+    const q = { question_id: 'txt_' + 'B'.repeat(64), question_type: 2, options: ['ice', 'rain'], answer_text_gpt: 'B、A' };
+    const menus = [...item.querySelectorAll('select')];
+    return { window, item, menus, q, bind: () => createExamBindings(item, [q])[0] };
+}
+
+test('banked cloze uses the actual select values and emits input and change for each slot', async () => {
+    const f = selectBank();
+    try {
+        const events = [];
+        for (const type of ['input','change']) f.item.addEventListener(type, e => events.push([e.target.id,type]));
+        const action = f.bind();
+        assert.equal(action.couldSolve, true);
+        assert.equal((await action.solveThis('rain、ice')).filled, 2);
+        assert.deepEqual(f.menus.map(x => x.value), ['42','17']);
+        assert.deepEqual(events, [['sl_1','input'],['sl_1','change'],['sl_2','input'],['sl_2','change']]);
+        f.menus[1].dataset.qnum = '3';
+        await assert.rejects(action.solveThis('A、B'));
+        assert.deepEqual(f.menus.map(x => x.value), ['42','17']);
+    } finally { f.window.close(); }
+});
+
+test('banked cloze rejects mixed widgets, changed menus and ambiguous slots before the first write', () => {
+    for (const change of [
+        f => f.menus[1].id = 'sl_1', f => f.menus[1].dataset.qnum = '4',
+        f => f.menus[1].multiple = true, f => f.menus[1].options[1].disabled = true,
+        f => f.menus[1].options[2].value = '17', f => f.menus[1].options[1].textContent = 'A) altered',
+        f => f.menus[1].remove(), f => f.q.answer_text_gpt = 'B、Z', f => f.q.options.reverse(),
+        f => f.item.insertAdjacentHTML('beforeend','<input id="txt_1">'),
+    ]) {
+        const f = selectBank();
+        try {
+            change(f);
+            assert.equal(f.bind().couldSolve, false);
+            assert.deepEqual(f.menus.map(x => x.value), ['','']);
+        } finally { f.window.close(); }
+    }
+});
+
+test('text inputs still accept letters for a one-question word bank', async () => {
+    const f = selectBank();
+    try {
+        f.menus.forEach(menu => menu.remove());
+        f.item.insertAdjacentHTML('beforeend','<input id="txt_11"><input id="txt_12">');
+        await f.bind().solveThis('rain、ice');
+        assert.deepEqual([...f.item.querySelectorAll('input')].map(c => c.value), ['B','A']);
+    } finally { f.window.close(); }
+});
+
 test('missing, ambiguous, conflicting and AI results remain disjoint', async () => {
     const { JSDOM } = require('jsdom');
     const { window } = new JSDOM('<div><input id="x"><input id="x"><input id="y"></div>');
