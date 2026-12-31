@@ -1,6 +1,6 @@
 import metadata from '@/metadata.json';
 import { sendExtensionReport } from '@src/api/telemetry-transport';
-import { credentialHeaders, isBackendRequest, isFeedbackPost, quotaHeaders } from '@src/api/backend-policy';
+import { credentialHeaders, isBackendRequest, isFeedbackPost, isPracticePost, quotaHeaders } from '@src/api/backend-policy';
 const api = (process.env.WELEARN_API_SERVER || metadata.apiServer).replace(/\/$/, '');
 const secretKey = `backendToken:${api}`;
 
@@ -19,7 +19,7 @@ async function handle(message: any, sender: chrome.runtime.MessageSender) {
         if (/\/v2\/(admin|payments|telemetry)(\/|$)/.test(decodeURIComponent(target.pathname))) throw new Error('Management endpoints are unavailable from course pages');
         const prefix = new URL(api).pathname.replace(/\/$/, '') + '/' + process.env.COMPILE_PLATFORM;
         const route = target.pathname.slice(prefix.length);
-        if (!isFeedbackPost(route, init?.method)) {
+        if (!isFeedbackPost(route, init?.method) && !isPracticePost(route, init?.method)) {
             const stored = await chrome.storage.local.get(secretKey);
             if (stored[secretKey]) headers.set('Authorization', credentialHeaders('/request', stored[secretKey], api).Authorization);
             else if (process.env.WELEARN_DEV_TOKEN) headers.set('Authorization', 'Bearer ' + process.env.WELEARN_DEV_TOKEN);
