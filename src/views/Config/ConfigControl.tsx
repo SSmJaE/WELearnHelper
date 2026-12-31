@@ -40,7 +40,7 @@ export function KeySwitch({ id, disabled = false }: { id: Field<boolean>; disabl
     async function toggle() {
         if (busy) return;
         clicked.current = true;
-        if (id === 'backendAnswers') {
+        if (id === 'backendAnswers' || id === 'unifiedPractice') {
             setBusy(true);
             setError(false);
             try { await saveAnswerPermission(id, !value); }

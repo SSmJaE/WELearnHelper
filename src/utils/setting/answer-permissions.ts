@@ -1,7 +1,7 @@
 import { getValue, setValue } from '@utils/polyfill';
 
-export type AnswerPermission = 'backendAnswers';
-export const isAnswerPermission = (id: unknown): id is AnswerPermission => id === 'backendAnswers';
+export type AnswerPermission = 'backendAnswers' | 'unifiedPractice';
+export const isAnswerPermission = (id: unknown): id is AnswerPermission => id === 'backendAnswers' || id === 'unifiedPractice';
 
 // The settings panel is in the course iframe, while requests originate from its host.
 // Only an explicit edit writes the AI preference. A stale tab cannot re-enable it.
@@ -19,7 +19,7 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
 export async function answerPermission(id: AnswerPermission, legacyAI = false) {
     try {
         const saved = await bounded(getValue<Saved>(key(id), {enabled: null}));
-        if (saved?.enabled === null) return legacyAI === true;
+        if (saved?.enabled === null) return id === 'backendAnswers' && legacyAI === true;
         return saved?.enabled === true;
     } catch { return false; }
 }

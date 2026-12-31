@@ -12,6 +12,7 @@ if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.
 if (process.env.WELEARN_DEV_TOKEN && !local) throw new Error('Local development token cannot be sent to a remote API');
 export const backendDefines = {
     'process.env.WELEARN_TELEMETRY': JSON.stringify(process.env.WELEARN_TELEMETRY === '1' ? '1' : ''),
+    'process.env.WELEARN_UNIFIED': JSON.stringify(process.env.WELEARN_UNIFIED === '1' ? '1' : ''),
     'process.env.WELEARN_BUILD_ID': JSON.stringify(sourceFingerprint()),
     'process.env.WELEARN_API_SERVER': JSON.stringify(apiServer),
     'process.env.WELEARN_DEV_TOKEN': JSON.stringify(local ? process.env.WELEARN_DEV_TOKEN || '' : ''),

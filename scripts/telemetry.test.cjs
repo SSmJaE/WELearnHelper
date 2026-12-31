@@ -392,6 +392,7 @@ test('automatic query and fill use actual solver totals once per exercise page',
         './dataSolution/solver': { solveDataSolution: async a => ({ filled: 1, unresolved: [a[1]] }) },
         './activity': { acquireActivity: () => () => {} }, './automation': { waitForCourseReady: async () => {} },
         '@api/telemetry': f.telemetry, './metrics': f.metrics,
+        '@api/unified-practice': { UNIFIED_BUILD_ENABLED: false },
     });
     await main.determineCourseType(href);
     await main.determineCourseType(href);

@@ -153,6 +153,7 @@ export async function initialUserSettings() {
     }
     values.backendAnswers = await answerPermission("backendAnswers",
         saved?.backendAnswers === undefined ? values.backendAnswers : saved.backendAnswers === true);
+    if ('unifiedPractice' in values) values.unifiedPractice = await answerPermission('unifiedPractice');
     stopPersisting?.();
     store.setUserSettings(values);
     stopPersisting = persistSettings();

@@ -24,6 +24,7 @@ import { waitForCourseReady, fillSingleAnswer, hasRecordingTask, inspectUpload, 
 import { acquireActivity } from './activity';
 import { enabled, position, record, cause } from '@api/telemetry';
 import { exercisePage, observeAnswers, observeSolved, readback } from './metrics';
+import { UNIFIED_BUILD_ENABLED, readUnifiedExercise, reportUnified } from '@api/unified-practice';
 
 export async function initialCourseCatalog() {
     const catalog = await WELearnAPI.getCourseCatalog();
@@ -180,7 +181,20 @@ async function determineCurrentCourseType(iframeUrl: string, signal: AbortSignal
         record(scope, 'auto', result.unresolved.length ? 'partial' : 'filled', kind, result.filled);
     };
 
-    if (MANIFEST.includes(courseInfo)) {
+    const remote = UNIFIED_BUILD_ENABLED && !hasRecordingTask() && !inspectUpload() ? await readUnifiedExercise(signal) : undefined;
+    if (!current()) return;
+    if (remote) {
+        ({kind, answers} = remote);
+        parsed();
+        if (store.userSettings.autoSolve) {
+            progress.stage = 'auto';
+            const solve = kind === 'ET' ? solveEt : kind === 'MANIFEST' ? solveManifest : solveDataSolution;
+            const result = await solve(answers, signal);
+            solved(result);
+            filled = answers.filter(a => !result.unresolved.includes(a));
+            void reportUnified(answers, result.unresolved);
+        } else void reportUnified(answers);
+    } else if (MANIFEST.includes(courseInfo)) {
         //需要查询名单
         dom = await readManifestResource(signal);
         if (!current()) return;

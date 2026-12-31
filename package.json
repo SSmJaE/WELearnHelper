@@ -9,7 +9,7 @@
   "scripts": {
     "release:build": "uv run --no-project python scripts/release.py",
     "dev": "vite --config ./build/vite.userscript.ts",
-    "test:automation": "node --test --test-concurrency=1 scripts/ai-quota.test.cjs scripts/backend-credential.test.cjs scripts/backend-answers.test.cjs scripts/feedback.test.cjs scripts/local-catalog.test.cjs scripts/telemetry.test.cjs scripts/settings-v9.test.cjs scripts/progress-v9.test.cjs scripts/client-content.test.cjs session-cache.test.mjs",
+    "test:automation": "node --test --test-concurrency=1 scripts/ai-quota.test.cjs scripts/backend-credential.test.cjs scripts/backend-answers.test.cjs scripts/feedback.test.cjs scripts/local-catalog.test.cjs scripts/telemetry.test.cjs scripts/settings-v9.test.cjs scripts/progress-v9.test.cjs scripts/client-content.test.cjs scripts/unified-practice.test.cjs session-cache.test.mjs",
     "build:js": "tsc && vite build --config ./build/vite.userscript.ts",
     "build:crx": "tsc && vite build --config ./build/vite.extension.index.ts --emptyOutDir && vite build --config ./build/vite.extension.inject.ts && vite build --config ./build/vite.extension.content.ts && vite build --config ./build/vite.extension.background.ts",
     "preview": "vite preview"

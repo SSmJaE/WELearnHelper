@@ -91,6 +91,7 @@ export function ConfigSection({ section, opening }: { section: SettingsSection; 
                 <KeySwitch id="courseRunSkipMobile" disabled={!autoCourseRun} />
             </div>
             <KeySwitch id="showReference" />
+            {process.env.WELEARN_UNIFIED === '1' && <KeySwitch id="unifiedPractice" />}
         </>;
         case 'ui': return <>
             <Choice title="动效" value={effects} choices={{ system: '跟随系统', full: '完整', simple: '简洁', off: '关闭' }}

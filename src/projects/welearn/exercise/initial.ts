@@ -4,6 +4,7 @@ import { determineCourseType, initialCourseCatalog } from "./main";
 import { installCourseRunner } from './course-runner';
 import { pageWindow } from './controls';
 import { activityBusy, navigationPending } from './activity';
+import { watchPracticeStructure } from '@api/unified-practice';
 import { backendAnswerProvider, reviseAnswer } from '../../../api/exercise-answers';
 import { answerPermission } from '../../../utils/setting/answer-permissions';
 import { cause } from '@api/telemetry';
@@ -109,7 +110,12 @@ export function initializeExercise() {
         });
     }
 
-    if (location.href.includes("centercourseware.sflep.com")) {
+    watchPracticeStructure(() => {
+        const runner=(pageWindow as any).WELearnExercise;
+        return activityBusy() || navigationPending() || runner?.busy || runner?.managed || store.userSettings.autoCourseRun;
+    });
+    if (location.href.includes("centercourseware.sflep.com") ||
+        (process.env.WELEARN_UNIFIED === '1' && location.hostname === 'appcourse.sflep.com')) {
         let bufferUrl = "";
         let pageWork: AbortController | undefined;
         let retry: ReturnType<typeof setTimeout> | undefined;

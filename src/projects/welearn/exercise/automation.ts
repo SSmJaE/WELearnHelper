@@ -1,5 +1,6 @@
 import type { Answer } from './main';
 import { parseDataSolution } from './dataSolution/parser';
+import { readUnifiedExercise, reportUnified } from '@api/unified-practice';
 import { solveDataSolution } from './dataSolution/solver';
 import { parseEt, unusedChoiceBlank } from './et/parser';
 import { solveEt, questionFor as resolveEtQuestion } from './et/solver';
@@ -152,12 +153,16 @@ export async function waitForCourseReady(signal?: AbortSignal) {
 }
 
 /** Read the current page structure; the course catalog is a hint, not a fixed whitelist. */
-export async function readExercise(signal?: AbortSignal): Promise<{ kind: string; answers: Answer[]; recordingRequired: boolean; upload: ReturnType<typeof inspectUpload> }> {
+export async function readExercise(signal?: AbortSignal, ordinary = false): Promise<{ kind: string; answers: Answer[]; recordingRequired: boolean; upload: ReturnType<typeof inspectUpload> }> {
     if (!['centercourseware.sflep.com', 'appcourse.sflep.com'].includes(location.hostname)) throw new Error('Not a courseware frame');
     await waitForCourseReady(signal);
     const recordingRequired = hasRecordingTask();
     const upload = inspectUpload();
     const writing = parseWriting();
+    if (ordinary && !writing.length && !recordingRequired && !upload) {
+        const remote = await readUnifiedExercise(signal);
+        if (remote) return { ...remote, recordingRequired, upload };
+    }
     if (document.querySelector('[data-solution]') || document.querySelector('.self_assessment') || writing.length) return { kind: 'DATA_SOLUTION', answers: [...parseDataSolution(), ...writing], recordingRequired, upload };
     const etSelector = 'et-blank,et-choice,et-tof,et-select,et-matching,et-sort,et-checking';
     const etControls = Array.from(document.querySelectorAll<HTMLElement>(etSelector));
@@ -721,7 +726,8 @@ export async function runExercisePage(options: RunOptions = {}) {
         let totalFilled = 0;
         let totalTestAnswers = 0;
         for (let screen = 0; ; screen++) {
-            const { kind, answers: parsed, recordingRequired, upload } = await readExercise(options.signal);
+            const { kind, answers: parsed, recordingRequired, upload } = await readExercise(options.signal,
+                !options.testAnswers && !start && !options.startCourseTest);
             const scope = exercisePage();
             if (!options.testAnswers) observeAnswers(scope, courseKind(kind), parsed, screen);
             // Some courses preload all screens; others create new controls after Next.
@@ -729,7 +735,7 @@ export async function runExercisePage(options: RunOptions = {}) {
             const sources = new Map(parsed.map(answer => [answer, answer.text]));
             const answers = parsed.filter(answer => !answer.element || written.get(answer.element) !== answerSignature(answer, answer.text));
             const display = !options.testAnswers && options.display ? options.display(answers, page, options.signal) : undefined;
-            if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest) {
+            if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest && !parsed.some(a=>a.unified)) {
                 const references = courseReferences(answers, kind, page);
                 if (references.length) {
                     const current = answerPreparationGuard(parsed, page, options.signal);
@@ -771,6 +777,7 @@ export async function runExercisePage(options: RunOptions = {}) {
             check(options.signal);
             if (location.href !== page) throw new Error('Course changed during answer entry');
             if (!options.testAnswers) observeSolved(scope, courseKind(kind), parsed, solved.unresolved, screen, answers);
+            if (!options.testAnswers && answers.some(a=>a.unified)) void reportUnified(answers, solved.unresolved);
             for (const answer of answers) {
                 if (answer.element && !solved.unresolved.includes(answer)) written.set(answer.element, answerSignature(answer, sources.get(answer)!));
                 if (!solved.unresolved.includes(answer)) display?.(answer, 'filled');

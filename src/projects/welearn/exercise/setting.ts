@@ -8,6 +8,7 @@ export interface IWELearnExerciseSettings {
     courseRunMaxPages: number;
     courseRunSkipMobile: boolean;
     backendAnswers: boolean;
+    unifiedPractice: boolean;
 }
 
 export const WELearnExerciseSettings: SectionSetting<IWELearnExerciseSettings>[] = [
@@ -17,6 +18,10 @@ export const WELearnExerciseSettings: SectionSetting<IWELearnExerciseSettings>[]
             {
                 id: 'backendAnswers', name: 'AI 补答', default: true, valueType: 'boolean',
                 description: '题库暂无答案时，由 AI 生成参考答案。',
+            },
+            {
+                id: 'unifiedPractice', name: '帮助诊断新课件', default: false, valueType: 'boolean',
+                description: '同意在普通练习遇到新结构或解析异常时自动上传脱敏课件快照和控件读回结果，供维护者离线复现。关闭后停止采样，普通解析仍可使用。',
             },
             {
                 id: 'autoCourseRun',

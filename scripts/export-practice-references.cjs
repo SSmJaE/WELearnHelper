@@ -86,6 +86,7 @@ async function capture(fixture, options = {}) {
     const solve = async () => ({ filled: 0, unresolved: [] });
     const mocks = {
         '@api/telemetry': { record() {}, position: () => ({}) },
+        '@api/unified-practice': { readUnifiedExercise: async () => undefined },
         '@utils/polyfill/request': { default: request }, '@src/store': { store: { userSettings: {} } },
         '@/src/utils/logger': { default: { debug() {} } }, '@src/utils': {},
         './activity': { acquireActivity: () => () => {}, activityBusy: () => false, navigationPending: () => false },

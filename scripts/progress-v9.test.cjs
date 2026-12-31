@@ -368,6 +368,7 @@ test('exercise rows expose a short local stem, never editor values or placeholde
         './dataSolution/parser': { parseDataSolution: () => data }, './dataSolution/solver': {},
         './activity': { acquireActivity: () => () => {} }, './automation': { waitForCourseReady: async () => {} },
         '@api/telemetry': f.telemetry, './metrics': { exercisePage: () => ({}) },
+        '@api/unified-practice': { UNIFIED_BUILD_ENABLED: false },
     });
     const controller = new AbortController();
     await main.determineCourseType(f.window.location.href, controller.signal);
