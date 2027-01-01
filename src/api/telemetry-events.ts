@@ -1,6 +1,7 @@
 // Mirror gateway/web/metrics.py. Never serialize the object used for local deduplication.
 const outcomes = {
     view: ['open'],
+    module: ['download', 'verify', 'import', 'storage'],
     auto: ['filled', 'partial', 'error'],
     query: ['bound', 'unbound', 'missing', 'error'],
     fill: ['filled', 'error'],
@@ -54,6 +55,7 @@ export function validFact(value: any): value is Fact {
     return !!value && typeof value === 'object' && !Array.isArray(value)
         && Object.keys(value).length === 6 && isFeature(value.feature)
         && (outcomes[value.feature as Feature] as readonly string[]).includes(value.result)
+        && (value.feature !== 'module' || (value.kind === 'unknown' && value.course === 0 && value.unit === 0))
         && kinds.includes(value.kind) && integer(value.course, 999999) && integer(value.unit, 999)
         && integer(value.filled, value.feature === 'auto' || value.feature === 'practice' ? 200 : 0);
 }

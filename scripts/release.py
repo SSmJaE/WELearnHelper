@@ -68,6 +68,14 @@ def validate(dest, project, key):
     for delivery in (script, ext / "background.js", ext / "index.js", ext / "content.js", ext / "inject.js"):
         payload = delivery.read_bytes()
         expected = supports_metrics(version) and delivery in (script, ext / "background.js")
+        dynamic = supports_metrics(version) and delivery == script
+        for marker in (b"welearn.module.v1:", b"/telemetry/module?revision="):
+            check((marker in payload) == dynamic, f"unexpected module delivery in {delivery.name}")
+        if dynamic:
+            check(b"await import(" in payload and b"function queueEvents(" not in payload,
+                  "expected native module loading and a separate event queue")
+            check(b"extends Function" not in payload and b"new Function(" not in payload,
+                  "unexpected string compilation in userscript")
         for marker in (b"/welearn/v2/telemetry", b"telemetryInstallationV1", b"X-WELearn-Policy", b"welearn.public.v1:"):
             check((marker in payload) == expected, f"unexpected reporting configuration in {delivery.name}")
     notice = (ROOT / "src/views/V9/THIRD-PARTY.txt").read_text(encoding="utf-8").rstrip()

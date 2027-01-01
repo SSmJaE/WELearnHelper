@@ -105,7 +105,7 @@ test('anonymous userscript reports use only separate 30-day storage and a fixed 
         await sendScriptReport(events, session);
         now++;
         await sendScriptReport(events, session);
-        assert.deepEqual(Object.keys(values), [policyKey, 'telemetryInstallationV1']);
+        assert.deepEqual(Object.keys(values), [policyKey + ':esm1', 'telemetryInstallationV1']);
         assert.equal(calls.length, 3);
         const bodies = calls.map(call => {
             assert.equal(call.url, api + '/welearn/v2/telemetry');
@@ -174,10 +174,13 @@ function fixture(overrides = {}, search = '', hash = '') {
     const local = load('api/telemetry-events', { setTimeout: fn => timers.push(fn) });
     const telemetry = load('api/telemetry', { process: { env: { ...env, ...overrides } }, Error, URLSearchParams, location: { search, hash } }, {
         './telemetry-events': local,
-        './telemetry-transport': { sendScriptReport: async batch => batches.push(batch) },
+        './telemetry-module': { ...load('api/telemetry-module', { process: { env } }),
+            loadModule: async (_, send) => local.observations(local.queueEvents(send)) },
+        './telemetry-transport': { scriptModule: async () => ({}), sendScriptReport: async batch => batches.push(batch) },
     });
     const metrics = load('projects/welearn/exercise/metrics', { URLSearchParams, location: { search } }, { '@api/telemetry': telemetry });
     return { telemetry, metrics, batches, async drain() {
+        await new Promise(resolve => setImmediate(resolve));
         while (timers.length) await timers.shift()();
         const all = batches.flat();
         assert.ok(batches.every(core.validEvents));
@@ -489,5 +492,179 @@ test('rotating identity bucket and feature filter agree with server; policy reje
         await client.sendScriptReport(mixed,session);
         assert.equal(sent.length,count);
         if(count)assert.deepEqual(sent[0].events,events);
+    }
+});
+
+const bundler = require('./telemetry-module.cjs');
+const { generateKeyPairSync } = require('node:crypto');
+function moduleLab(fixed = false) {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const key = fixed ? '' : publicKey.export({type:'spki',format:'der'}).toString('base64');
+    const trust = bundler.trust(key);
+    let now = 100000, response, failStart;
+    const requests = [], started = [], failures = [], values = {};
+    const mod = load('api/telemetry-module', {
+        process: { env: { WELEARN_TELEMETRY_TRUST: trust } }, TextEncoder, atob, btoa, Date: { now: () => now },
+    });
+    const storage = { read:async k => values[k], write:async (k,v) => {values[k]=v;} };
+    const cacheKey = 'welearn.module.v1:' + api + ':' + trust;
+    return {
+        requests, started, failures, values, cacheKey, storage, mod,
+        package: (rev, text) => bundler.pack(rev, fixed ? null : privateKey, text),
+        reply: doc => { response = { status:200, text:JSON.stringify(doc) }; },
+        advance: ms => {now+=ms;}, reject: text => {failStart=text;},
+        open: revision => mod.loadModule({api, storage, revision,
+            download:async url => {
+                requests.push(url);
+                return response || {status:503};
+            }, diagnose:async why => failures.push(why),
+        }, async () => {}, async source => {
+            started.push(source);
+            if (source===failStart) throw Error('PRIVATE');
+            return () => source;
+        }),
+    };
+}
+
+test('signed module is fetched once, verified on reuse and cannot be downgraded', async () => {
+    const c = moduleLab();
+    c.reply(c.package(1,'v1'));
+    assert.equal((await c.open(1))(),'v1');
+    assert.equal((await c.open(1))(),'v1');
+    assert.deepEqual(c.requests,[api+'/welearn/v2/telemetry/module?revision=1']);
+    c.reply(c.package(3,'v3'));
+    assert.equal((await c.open(3))(),'v3');
+    assert.equal((await c.open(1))(),'v3');
+    assert.equal(c.requests.length,2);
+    c.values[c.cacheKey].source='tampered';
+    assert.equal((await c.open(3))(),'v3');
+    assert.equal(c.requests.length,3);
+    assert.deepEqual(c.failures,['verify']);
+    assert.ok(!c.started.includes('tampered'));
+});
+
+test('bad update, foreign key, wrong revision and import failure preserve working bytes', async () => {
+    const c = moduleLab();
+    c.reply(c.package(1,'old'));
+    await c.open(1);
+    for (const doc of [
+        {...c.package(2,'trusted'),source:'edited'}, moduleLab().package(3,'other'),
+        {...c.package(5,'wrong revision'),revision:4}, {...c.package(5,'extra'),url:api},
+        c.package(7,'wrong requested version'), c.package(7,'bad export'),
+    ]) {
+        c.reply(doc);
+        c.reject('bad export');
+        assert.equal((await c.open(c.requests.length+1))(),'old');
+        assert.equal(c.values[c.cacheKey].revision,1);
+    }
+    assert.deepEqual(c.failures,['verify','import']);
+    assert.deepEqual(c.started.filter(x=>x!=='old'),['bad export']);
+    assert.ok(!JSON.stringify(c.values).includes('PRIVATE'));
+});
+
+test('cold failure skips observations, throttles retries, and permits recovery', async () => {
+    const c=moduleLab();
+    assert.equal(await c.open(1),undefined);
+    c.reply(c.package(1,'working'));
+    c.advance(59999);
+    assert.equal(await c.open(1),undefined);
+    assert.equal(c.requests.length,1);
+    c.advance(1);
+    assert.equal((await c.open(1))(),'working');
+    c.reject('working');
+    assert.equal(await c.open(1),undefined);
+    c.reject();
+    assert.equal((await c.open(1))(),'working');
+    assert.equal(c.requests.length,2);
+    assert.deepEqual(c.failures,['download','import']);
+});
+
+test('without a signing key only the exact packaged default is accepted', async () => {
+    const c=moduleLab(true);
+    c.reply({...c.package(1),source:'substituted'});
+    assert.equal(await c.open(1),undefined);
+    assert.equal(await c.open(2),undefined);
+    assert.equal(c.requests.length,1);
+    c.advance(60000);
+    c.reply(c.package(1));
+    assert.equal((await c.open(1))(),bundler.source());
+    assert.equal(c.started.length,1);
+    assert.throws(()=>bundler.pack(2,null));
+    assert.throws(()=>bundler.trust('bogus'));
+});
+
+test('an import blocked on first load or update can resume offline without replacing a good revision', async () => {
+    const c=moduleLab();
+    for (const n of [1,2]) {
+        const source='v'+n;
+        c.reply(c.package(n,source));
+        c.reject(source);
+        const previous=await c.open(n);
+        assert.equal(previous?.(),n===1 ? undefined : 'v1');
+        assert.equal(c.values[c.cacheKey]?.revision,n===1 ? undefined : 1);
+        assert.equal(c.values[c.cacheKey+':staged'].revision,n);
+        c.reject();
+        c.reply(null);
+        assert.equal((await c.open(n))(),source);
+        assert.equal(c.requests.length,n);
+        assert.equal(c.values[c.cacheKey].revision,n);
+        assert.equal(c.values[c.cacheKey+':staged'].empty,true);
+    }
+    assert.deepEqual(c.failures,['import']);
+});
+
+test('a staged module is verified again and a failed download cannot overwrite the old one', async () => {
+    const c=moduleLab();
+    c.reply(c.package(1,'old'));
+    await c.open(1);
+    c.reply(c.package(2,'updated'));
+    c.reject('updated');
+    await c.open(2);
+    c.values[c.cacheKey+':staged'].source='untrusted';
+    c.reply(null);
+    assert.equal((await c.open(2))(),'old');
+    assert.equal(c.values[c.cacheKey].revision,1);
+    assert.ok(!c.started.includes('untrusted'));
+    assert.equal(c.values[c.cacheKey+':verify'].count,1);
+});
+
+test('cold queue caps facts, uses opaque stable tokens and isolates errors from the helper', async () => {
+    const c=moduleLab(), seen=[], subject={question:'PRIVATE'};
+    let loads=0;
+    const observe=c.mod.deferredRecorder(async () => {
+        loads++;
+        return (...args)=>{seen.push(args);throw Error('processor');};
+    });
+    for(let i=0;i<70;i++) observe(subject,fact);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(seen.length,48);
+    observe({},fact);
+    assert.equal(loads,1);
+    assert.notEqual(seen[0][0],subject);
+    assert.equal(seen[0][0],seen[47][0]);
+    assert.notEqual(seen[0][0],seen[48][0]);
+    assert.ok(!JSON.stringify(seen).includes('PRIVATE'));
+});
+
+test('module selection shares the version call, remains private and respects policy and sampling', async () => {
+    for(const [policy, revision, expected] of [
+        [rule,1,true],[rule,0,false],[rule,true,false],[rule,undefined,false],
+        [null,1,false],[{...rule,features:[],sample:0},1,false],[{...rule,sample:25},1,false],
+    ]) {
+        const values={telemetryInstallationV1:{id:'00000019'+crypto.randomUUID().slice(8),expires:Date.now()+20000}};
+        const calls=[];
+        const client=transport({},{
+            GM_getValue:k=>values[k], GM_setValue:(k,v)=>{ values[k]=v; },
+            GM_xmlhttpRequest:r=>{
+                calls.push(r);
+                const body={status:true,data:[],telemetry:policy,telemetryModule:revision};
+                r.onload({status:200,responseText:JSON.stringify(body),responseHeaders:'etag: '+tag});
+            },
+        });
+        const [page, ctx]=await Promise.all([client.publicScriptVersion(),client.scriptModule()]);
+        assert.equal(Boolean(ctx),expected);
+        assert.equal(page.telemetryModule,undefined);
+        assert.equal(calls.length,1);
+        assert.ok(calls[0].url.endsWith('&module_api=1'));
     }
 });

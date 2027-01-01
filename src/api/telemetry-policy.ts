@@ -13,9 +13,13 @@ type Entry = {
     at: number; tag?: string; version?: PublicVersion; policy: Policy | null;
     // Keep the revision high-water mark even if the server master switch is turned off.
     high: Policy | null; retryAt?: number; legacy?: boolean;
+    moduleRevision?: number;
 };
 const ttl = 900_000;
 const retryMs = 60_000;
+function moduleNumber(value: unknown) {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2147483647) return value;
+}
 const tagPattern = /^(?:W\/)?"[a-f0-9]{64}"$/;
 
 export function validPolicy(value: any): value is Policy {
@@ -47,13 +51,14 @@ function decode(raw: any, now: number): Entry | undefined {
     if (raw.legacy === true) return { at: raw.at, high: raw.high, policy: null, legacy: true };
     const version = publicPart(raw.version);
     if (!version || (raw.tag !== undefined && (typeof raw.tag !== 'string' || !tagPattern.test(raw.tag)))) return;
-    return { at: raw.at, high: raw.high, tag: raw.tag, version, policy: raw.policy };
+    return { at: raw.at, high: raw.high, tag: raw.tag, version, policy: raw.policy,
+        moduleRevision: moduleNumber(raw.moduleRevision) };
 }
 
 /** Only privileged storage receives these entries. Page-provided data never sets a policy. */
-export function versionCache(api: string, version: string, storage: Storage, download: Download) {
-    const key = 'welearn.public.v1:' + api + ':' + version;
-    const url = api + '/welearn/version/?schema=1&version=' + encodeURIComponent(version);
+export function versionCache(api: string, version: string, storage: Storage, download: Download, modules = false) {
+    const key = 'welearn.public.v1:' + api + ':' + version + (modules ? ':esm1' : '');
+    const url = api + '/welearn/version/?schema=1&version=' + encodeURIComponent(version) + (modules ? '&module_api=1' : '');
     let pending: Promise<Entry> | undefined;
     let unavailableUntil = 0;
     const read = async () => decode(await storage.read(key), Date.now());
@@ -94,7 +99,9 @@ export function versionCache(api: string, version: string, storage: Storage, dow
         if (rule !== null && (!validPolicy(rule) || (high && (rule.revision < high.revision ||
             (rule.revision === high.revision && !same(rule, high)))))) return failed(info);
         const tag = response.tag && tagPattern.test(response.tag) ? response.tag : undefined;
-        return store({ at: start, version: info, policy: rule, high: rule ?? high, ...(tag && { tag }) });
+        const moduleRevision = modules && moduleNumber(value.telemetryModule);
+        return store({ at: start, version: info, policy: rule, high: rule ?? high,
+            ...(moduleRevision && { moduleRevision }), ...(tag && { tag }) });
     }
     async function coordinatedRefresh() {
         // An extension has one background worker. Scripts in different tabs have separate JS realms.
@@ -132,6 +139,11 @@ export function versionCache(api: string, version: string, storage: Storage, dow
             return { ...entry.version, checkedAt: entry.at };
         },
         async forEvents() { return (await load())?.policy ?? null; },
+        async forModule() {
+            const entry = await load();
+            if (entry?.policy?.sample && entry.moduleRevision)
+                return { rule: entry.policy, revision: entry.moduleRevision };
+        },
         async rejected(revision: number) {
             const entry = await read();
             if (entry?.policy?.revision !== revision) return;

@@ -38,15 +38,28 @@ async function scriptTransport() {
         GM_xmlhttpRequest({
             method: 'GET', url, anonymous: true, redirect: 'error', timeout: 5000, nocache: true,
             headers: tag ? { 'If-None-Match': tag } : {},
-            onload: (r: {status:number; responseText:string; responseHeaders:string}) => resolve({
-                status: r.status, text: r.responseText,
-                tag: /^etag:[ \t]*([^\r\n]+)/im.exec(r.responseHeaders)?.[1].trim(),
-            }),
+            onload: (r: {status:number; responseText:string; responseHeaders:string; finalUrl?:string}) => {
+                if (r.finalUrl && r.finalUrl !== url) return reject(new Error());
+                resolve({
+                    status: r.status, text: r.responseText,
+                    tag: /^etag:[ \t]*([^\r\n]+)/im.exec(r.responseHeaders)?.[1].trim(),
+                });
+            },
             onerror: reject, onabort: reject, ontimeout: reject,
         } as any);
     });
-    const policy = cache ??= versionCache(api, version, storage, download);
-    return { policy, storage, GM_xmlhttpRequest };
+    const policy = cache ??= versionCache(api, version, storage, download, true);
+    return { policy, storage, download, GM_xmlhttpRequest };
+}
+
+export async function scriptModule() {
+    if (process.env.CRX || process.env.WELEARN_TELEMETRY !== '1' || !secureBackend(api)) return;
+    const { storage, download, policy } = await scriptTransport();
+    const selected = await policy.forModule();
+    if (!selected) return;
+    const { rule, revision } = selected;
+    if (rule.sample < 100 && !await sampled(storage, rule.sample)) return;
+    return { api, revision, storage, download, diagnostics: rule.features.includes('module') };
 }
 export async function publicScriptVersion() {
     if (!process.env.CRX && process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn' && secureBackend(api))
@@ -69,6 +82,12 @@ async function installation(storage: Storage) {
     return saved.id as string;
 }
 
+async function sampled(storage: Storage, sample: number) {
+    pending ??= installation(storage).finally(() => { pending = undefined; });
+    const install = await pending;
+    if (parseInt(install.slice(0, 8), 16) % 100 < sample) return install;
+}
+
 function browserInfo() {
     const match = /\b(Edg|Firefox|Chrome)\/(\d+)\b/.exec(navigator.userAgent.replace(/^.*(?=Edg\/)/, ''));
     if (!match || match[2].length > 3) return { browser: 'other', major: 0 };
@@ -84,9 +103,8 @@ async function report(events: Metric[], session: string, client: string, storage
     if (!rule?.sample) return;
     events = events.filter(e => rule.features.includes(e.feature));
     if (!events.length) return;
-    pending ??= installation(storage).finally(() => { pending = undefined; });
-    const install = await pending;
-    if (parseInt(install.slice(0, 8), 16) % 100 >= rule.sample) return;
+    const install = await sampled(storage, rule.sample);
+    if (!install) return;
     return {
         revision: rule.revision,
         url: api + '/welearn/v2/telemetry',
