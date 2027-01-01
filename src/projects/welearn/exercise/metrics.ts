@@ -11,6 +11,16 @@ let current = {};
 export function exercisePage() { return current; }
 export function resetExercisePage() { current = {}; }
 
+// Only a fixed category leaves the parser. Missing markers cannot prove that a publisher has no answer.
+export function referenceKind(answer: Answer): Result<'practice_src'> {
+    if (answer.unsupported) return 'unsupported';
+    if (answer.text?.trim()) return answer.answerSource === 'publisher-example' ? 'sample' : 'reference';
+    const node = answer.etSource ?? answer.element;
+    const key = (node?.getAttribute?.('key') || node?.getAttribute?.('data-solution') || '').trim();
+    if (key && !/^(?:answers? (?:may|will) vary[.!]?|n\/a|none|null|undefined|-+)$/i.test(key)) return 'parse_gap';
+    return ['open', 'et-textarea', 'writing'].includes(answer.type) ? 'open' : 'no_key';
+}
+
 export function observeAnswers(page: object, kind: Kind, answers: Answer[], screen = 0) {
     if (!enabled) return;
     const scope = position(page, screen);
@@ -20,6 +30,7 @@ export function observeAnswers(page: object, kind: Kind, answers: Answer[], scre
     for (const [index, answer] of answers.entries()) {
         if (answer.type === 'et-reference') continue;
         const subject = position(scope, index);
+        record(subject, 'practice_src', referenceKind(answer), kind);
         if (typeof answer.text === 'string' && answer.text.trim()) record(subject, 'match', 'reference', kind);
     }
 }

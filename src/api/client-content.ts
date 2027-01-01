@@ -27,12 +27,16 @@ export function acceptContent(value: unknown, old = false, cachedAt = Date.now()
 }
 
 export const releaseLine = /^新版本 (\d{1,9}\.\d{1,9}\.\d{1,9}) 已发布/;
-export function acceptVersion(envelope: {data:string[]; content?:unknown}) {
-    if (!acceptContent(envelope.content)) {
+export function acceptVersion(envelope: {data:string[]; content?:unknown; checkedAt?:number}) {
+    // Another tab may have supplied this response. Never extend its original freshness window.
+    const now = Date.now();
+    const at = typeof envelope.checkedAt === 'number' && Number.isSafeInteger(envelope.checkedAt) &&
+        envelope.checkedAt <= now && envelope.checkedAt > now - freshMs ? envelope.checkedAt : now;
+    if (!acceptContent(envelope.content, false, at)) {
         // Old servers send HTML links as text. Recover only a stable version, never the markup.
         const found = envelope.data.find(line => typeof line === 'string' && releaseLine.test(line));
         const tag = found && releaseLine.exec(found)?.[1];
-        acceptContent({revision:1,updated_at:0,latest:stableVersion(tag) ? tag : null,config:defaults},true);
+        acceptContent({revision:1,updated_at:0,latest:stableVersion(tag) ? tag : null,config:defaults},true,at);
     }
     try {sessionStorage.setItem(cacheKey,JSON.stringify({at:received,content:current,legacy}));} catch { /* in memory */ }
 }

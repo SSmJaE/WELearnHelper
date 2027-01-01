@@ -63,9 +63,19 @@ const env = { COMPILE_PLATFORM: 'welearn', WELEARN_TELEMETRY: '1', WELEARN_API_S
 const session = crypto.randomUUID();
 const events = [{ ...fact, op: 1 }];
 const navigator = { userAgent: 'Chrome/112.0.0.0 Edg/113.0.0.0' };
+const policyKey = 'welearn.public.v1:' + api + ':' + metadata.projects.welearn.version;
+const rule = {format:1, revision:1, features:['query'], sample:100};
+const tag = '"' + 'a'.repeat(64) + '"';
+const info = (telemetry=rule) => JSON.stringify({ status: true, data: [], telemetry });
+function policyModule(context) {
+    return load('api/telemetry-policy', context, {
+        './telemetry-events': core, './content-contract': load('api/content-contract', { TextEncoder }),
+    });
+}
 function transport(context, gm) {
     return load('api/telemetry-transport', { process: { env }, navigator, ...context }, {
         '@/metadata.json': { default: metadata }, './backend-policy': policy, './telemetry-events': core, '$': gm,
+        './telemetry-policy': policyModule(context),
     });
 }
 function checkBatch(batch, client) {
@@ -85,21 +95,25 @@ test('anonymous userscript reports use only separate 30-day storage and a fixed 
         let now = 1000;
         const { sendScriptReport } = transport({ GM: { info: { scriptHandler } }, Date: { now: () => now } }, {
             GM_getValue: k => values[k], GM_setValue: (k, v) => { values[k] = v; },
-            GM_xmlhttpRequest: r => { calls.push(r); r.onerror(); },
+            GM_xmlhttpRequest: r => {
+                if (r.method === 'GET') return r.onload({status:200,responseText:info(),responseHeaders:'ETag: '+tag});
+                calls.push(r); r.onload({status:202});
+            },
         });
         await sendScriptReport(events, session);
         now += 30 * 86400000 - 1;
         await sendScriptReport(events, session);
         now++;
         await sendScriptReport(events, session);
-        assert.deepEqual(Object.keys(values), ['telemetryInstallationV1']);
+        assert.deepEqual(Object.keys(values), [policyKey, 'telemetryInstallationV1']);
         assert.equal(calls.length, 3);
         const bodies = calls.map(call => {
             assert.equal(call.url, api + '/welearn/v2/telemetry');
             assert.equal(call.method, 'POST');
             assert.equal(call.anonymous, true);
             assert.equal(call.redirect, 'error');
-            assert.deepEqual(Object.keys(call.headers), ['Content-Type']);
+            assert.deepEqual(Object.keys(call.headers), ['Content-Type', 'X-WELearn-Policy']);
+            assert.equal(call.headers['X-WELearn-Policy'], '1');
             return JSON.parse(call.data);
         });
         checkBatch(bodies[0], scriptHandler === 'unknown' ? 'other' : scriptHandler.toLowerCase());
@@ -114,7 +128,10 @@ test('only the restricted extension channel can post exact telemetry batches', a
     let listener;
     const chrome = { runtime: { id: 'test', onMessage: { addListener: fn => { listener = fn; } } },
         storage: { local: { get: async k => ({ [k]: values[k] }), set: async v => Object.assign(values, v) } } };
-    const context = { chrome, Headers, process: { env }, fetch: async (url, options) => calls.push({ url, options }) };
+    const context = { chrome, Headers, process: { env }, fetch: async (url, options) => {
+        calls.push({url, options});
+        return {status:options.method==='POST'?202:200,text:async()=>info(),headers:new Headers({ETag:tag})};
+    } };
     load('utils/polyfill/extension/background', context, { '@/metadata.json': { default: metadata },
         '@src/api/backend-policy': policy, '@src/api/telemetry-transport': transport(context) });
     const sender = { id: 'test', tab: {}, url: 'https://welearn.sflep.com/synthetic' };
@@ -130,15 +147,24 @@ test('only the restricted extension channel can post exact telemetry batches', a
     await send(message, { ...sender, id: 'other' });
     await send(message, { ...sender, url: 'https://example.invalid/' });
     assert.equal(calls.length, 0);
+    const pageVersion = await send({type:'request', sessionSource:'content',sessionTarget:'background',
+        payload:{url:api+'/welearn/version/',init:{method:'POST',body:JSON.stringify({
+            version:metadata.projects.welearn.version,content_schema:1,telemetry:{features:['fill']},
+        })}}});
+    assert.equal(JSON.parse(pageVersion.payload.text).telemetry,undefined);
+    assert.equal(calls[0].url, api+'/welearn/version/?schema=1&version='+metadata.projects.welearn.version);
+    assert.equal(calls[0].options.credentials, 'omit');
+    assert.equal(Object.keys(calls[0].options.headers).length,0);
     assert.equal(await send(message), undefined);
-    assert.equal(calls.length, 1);
-    const { url, options } = calls[0];
+    assert.equal(calls.length, 2);
+    const { url, options } = calls[1];
     assert.equal(url, api + '/welearn/v2/telemetry');
     assert.equal(options.credentials, 'omit');
     assert.equal(options.redirect, 'error');
     assert.equal(options.referrerPolicy, 'no-referrer');
-    assert.deepEqual(Object.keys(options.headers), ['Content-Type']);
-    assert.deepEqual(Object.keys(values), ['telemetryInstallationV1']);
+    assert.deepEqual(Object.keys(options.headers), ['Content-Type', 'X-WELearn-Policy']);
+    assert.equal(options.headers['X-WELearn-Policy'],'1');
+    assert.deepEqual(Object.keys(values), [policyKey, 'telemetryInstallationV1']);
     checkBatch(JSON.parse(options.body), 'extension');
 
 });
@@ -284,7 +310,184 @@ test('automatic query and fill use actual solver totals once per exercise page',
     });
     await main.determineCourseType(href);
     await main.determineCourseType(href);
-    assert.deepEqual(await f.drain(), ['view/open', 'page/ready', 'match/reference', 'match/missing',
+    assert.deepEqual(await f.drain(), ['view/open', 'page/ready', 'practice_src/reference', 'match/reference', 'practice_src/open', 'match/missing',
         'query/missing', 'bind/ok', 'readback/unknown', 'query/bound', 'auto/partial']);
     assert.equal(f.batches.flat().find(e => e.feature === 'auto').filled, 1);
+});
+
+test('practice source separates examples, open questions and unread answer keys without sending their content', () => {
+    const { referenceKind } = fixture().metrics;
+    const a = { type: 'choice', text: '', element: { getAttribute: k => k === 'data-solution' ? 'PRIVATE' : '' } };
+    assert.equal(referenceKind(a), 'parse_gap');
+    assert.equal(referenceKind({ ...a, unsupported: true }), 'unsupported');
+    assert.equal(referenceKind({ ...a, text: 'PRIVATE', answerSource: 'publisher-example' }), 'sample');
+    assert.equal(referenceKind({ type: 'et-textarea', text: '', etSource:{getAttribute: ()=>'Answers will vary.'} }), 'open');
+    assert.equal(referenceKind({ type: 'et-blank', text: '' }), 'no_key');
+});
+
+test('cold tabs re-read the cache after the manager has propagated a write', async () => {
+    let busy=Promise.resolve(), time=1, downloads=0;
+    const mock={ Date:{now:()=>time},navigator:{locks:{request:(_,options,fn)=>{
+        const next=busy.then(fn);
+        busy=next.catch(()=>{});
+        return next;
+    }}}};
+    const {versionCache}=policyModule(mock);
+    let shared;
+    const open=()=>versionCache(api,'1.3.1',{
+        read:async()=>shared,
+        write:async(k,v)=>{ setTimeout(()=>{shared=v;}, 5); },
+    },async()=>{
+        downloads++; await new Promise(done=>setImmediate(done)); time+=100;
+        return {status:200,text:info(),tag};
+    });
+    const both=await Promise.all([open().forPage(),open().forEvents()]);
+    assert.equal(both[1].revision,1);
+    assert.equal(downloads,1);
+});
+test('a rejected or overloaded reporting endpoint backs off without replaying the rejected batch', async()=>{
+    for(const status of [0,404,409,429,503]) {
+        const values={}, sent=[];
+        let time=100;
+        const page=transport({Date:{now:()=>time}},{
+            GM_getValue:k=>values[k],GM_setValue:(k,v)=>{values[k]=v;},
+            GM_xmlhttpRequest:r=>{
+                if(r.method==='GET')return r.onload({status:200,responseText:info(rule),responseHeaders:'etag: '+tag});
+                sent.push(JSON.parse(r.data).events[0].op);
+                if(status)r.onload({status});else r.onerror();
+            },
+        });
+        await page.sendScriptReport(events,session);
+        time+=59999;
+        await page.sendScriptReport([{...events[0],op:2}],session);
+        time++;
+        await page.sendScriptReport([{...events[0],op:3}],session);
+        assert.deepEqual(sent,[1,3]);
+    }
+});
+
+function controller() {
+    const values = new Map(), requests = [];
+    let time = 10000000, reply = { status: 200, tag, text: info() };
+    const mod = policyModule({ Date: { now: () => time } });
+    const store = {
+        read: async k => structuredClone(values.get(k)),
+        write: async (k,v) => { values.set(k, structuredClone(v)); },
+    };
+    const open = () => mod.versionCache(api, metadata.projects.welearn.version, store, async (url, etag) => {
+        requests.push({ url, etag });
+        if (reply instanceof Error) throw reply;
+        return typeof reply === 'function' ? reply() : reply;
+    });
+    return { open, requests, values, mod, advance(ms) { time += ms; }, respond(next) { reply = next; } };
+}
+test('version requests and events share one check; another tab does not extend the original TTL', async () => {
+    const c = controller(), cache = c.open();
+    const [page, ...policies] = await Promise.all([cache.forPage(), ...Array.from({length:20},()=>cache.forEvents())]);
+    assert.equal(c.requests.length, 1);
+    assert.ok(policies.every(p => p.revision === 1));
+    assert.equal(page.telemetry, undefined);
+    c.advance(899999);
+    for(let i=0;i<5;i++) assert.equal((await c.open().forPage()).checkedAt, page.checkedAt);
+    assert.equal(c.requests.length,1);
+    c.advance(1);
+    c.respond({status:304,tag});
+    assert.equal((await c.open().forEvents()).revision,1);
+    assert.equal(c.requests.length,2);
+    assert.equal(c.requests[1].etag,tag);
+    c.advance(900000);
+    c.respond({status:304,tag:'"different"'});
+    assert.equal(await cache.forEvents(),null);
+});
+test('closed JSON schema, monotonic updates, stricter policy and explicit restoration', async () => {
+    const c=controller(), cache=c.open();
+    for(const delta of [{revision:-1},{sample:101},{sample:0},{sample:true},{format:2},{features:['constructor']},
+        {features:['view','view']},{features:['unreviewed']},{source:'remote'},{url:'external'}])
+        assert.equal(c.mod.validPolicy({...rule,...delta}),false);
+    assert.equal((await cache.forEvents()).revision,1);
+    async function apply(next, delay=900000) {
+        c.advance(delay);
+        c.respond({status:200,tag,text:info(next)});
+        return cache.forEvents();
+    }
+    assert.equal((await apply({...rule,revision:2,sample:0,features:[]})).sample,0);
+    assert.equal(await apply(rule),null);
+    assert.equal(await apply({...rule,revision:2},60000),null);
+    assert.equal((await apply({...rule,revision:3},60000)).revision,3);
+    assert.equal(await apply(null),null);
+    assert.equal(await apply({...rule,revision:1}),null);
+    assert.equal((await apply({...rule,revision:4})).sample,100);
+    await cache.rejected(3);
+    assert.equal((await cache.forEvents()).revision,4);
+    await cache.rejected(4);
+    assert.equal(await cache.forEvents(),null);
+});
+test('transient faults back off across tabs, legacy servers use original POST and never grant reporting', async () => {
+    for(const reply of [{status:503},new Error('offline'),{status:304,tag},{status:200,text:'{'},{status:200,text:'x'.repeat(65537)}]) {
+        const c=controller(), cache=c.open();
+        c.respond(reply);
+        assert.equal(await cache.forEvents(),null);
+        c.advance(59999);
+        assert.equal(await c.open().forEvents(),null);
+        assert.equal(c.requests.length,1);
+        c.advance(1);
+        c.respond({status:200,text:info(),tag});
+        assert.equal((await c.open().forEvents()).revision,1);
+    }
+    for(const status of [401,404,405]) {
+        const c=controller();
+        c.respond({status});
+        assert.equal(await c.open().forPage(),undefined);
+        assert.equal(await c.open().forEvents(),null);
+        assert.equal(c.requests.length,1);
+    }
+});
+test('a slow old response cannot replace a fresh revision committed by a second tab', async () => {
+    const c=controller();
+    let finish;
+    c.respond(()=>new Promise(done=>{finish=done;}));
+    const slow=c.open().forEvents();
+    await new Promise(r=>setImmediate(r));
+    c.advance(10);
+    c.respond({status:200,text:info({...rule,revision:5,sample:0,features:[]}),tag});
+    await c.open().forPage();
+    finish({status:200,text:info(),tag});
+    assert.equal((await slow).revision,5);
+    assert.equal((await c.open().forEvents()).sample,0);
+});
+test('no telemetry identity or POST for off, invalid, or entirely filtered policies', async () => {
+    for(const telemetry of [null, {...rule,sample:0,features:[]}, {...rule,features:['timer']}, {...rule,unknown:true}]) {
+        const values={}, calls=[];
+        const client=transport({},{
+            GM_getValue:k=>values[k],GM_setValue:(k,v)=>{ values[k]=v; },
+            GM_xmlhttpRequest:r=>{
+                calls.push(r);
+                r.onload({status:200,responseText:info(telemetry),responseHeaders:'etag: '+tag});
+            },
+        });
+        await client.sendScriptReport(events,session);
+        assert.equal(calls.length,1);
+        assert.equal(calls[0].method,'GET');
+        assert.equal(calls[0].anonymous,true);
+        assert.equal(calls[0].redirect,'error');
+        assert.equal(values.telemetryInstallationV1,undefined);
+    }
+});
+test('rotating identity bucket and feature filter agree with server; policy rejection stops repeated posts', async () => {
+    for(const [prefix, count] of [['00000018',1],['00000019',0]]) {
+        const values={telemetryInstallationV1:{id:prefix+crypto.randomUUID().slice(8),expires:Date.now()+20000}};
+        const sent=[];
+        const client=transport({},{
+            GM_getValue:k=>values[k],GM_setValue:(k,v)=>{values[k]=v;},
+            GM_xmlhttpRequest:r=>{
+                if(r.method==='GET')return r.onload({status:200,responseText:info({...rule,sample:25}),responseHeaders:'etag: '+tag});
+                sent.push(JSON.parse(r.data));r.onload({status:409});
+            },
+        });
+        const mixed=[...events,{...events[0],feature:'view',result:'open',op:2}];
+        await client.sendScriptReport(mixed,session);
+        await client.sendScriptReport(mixed,session);
+        assert.equal(sent.length,count);
+        if(count)assert.deepEqual(sent[0].events,events);
+    }
 });

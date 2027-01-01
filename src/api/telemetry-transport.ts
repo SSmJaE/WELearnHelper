@@ -1,12 +1,57 @@
 import metadata from '@/metadata.json';
 import { secureBackend } from './backend-policy';
 import { randomId, validEvents, type Metric } from './telemetry-events';
+import { versionCache, type Download, type Storage } from './telemetry-policy';
 
 const key = 'telemetryInstallationV1';
 const lifetime = 30 * 86400000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-type Storage = { read(key: string): Promise<unknown>; write(key: string, value: object): Promise<void> };
 let pending: Promise<string> | undefined;
+const api = (process.env.WELEARN_API_SERVER || metadata.apiServer).replace(/\/$/, '');
+const version = metadata.projects.welearn.version;
+let cache: ReturnType<typeof versionCache> | undefined;
+
+const extensionStore: Storage = {
+    read: async k => (await chrome.storage.local.get(k))[k],
+    write: (k, v) => chrome.storage.local.set({ [k]: v }),
+};
+function extensionCache() {
+    return cache ??= versionCache(api, version, extensionStore, async (url, tag) => {
+        const response = await fetch(url, {
+            credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+            headers: tag ? { 'If-None-Match': tag } : {}, signal: AbortSignal.timeout(5000),
+        });
+        return { status: response.status, text: await response.text(), tag: response.headers.get('etag') ?? undefined };
+    });
+}
+export async function publicExtensionVersion() {
+    if (process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn' && secureBackend(api))
+        return extensionCache().forPage();
+}
+
+async function scriptTransport() {
+    const { GM_getValue, GM_setValue, GM_xmlhttpRequest } = await import('$');
+    const storage: Storage = {
+        read: async k => GM_getValue(k, null), write: async (k, v) => GM_setValue(k, v),
+    };
+    const download: Download = (url, tag) => new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+            method: 'GET', url, anonymous: true, redirect: 'error', timeout: 5000, nocache: true,
+            headers: tag ? { 'If-None-Match': tag } : {},
+            onload: (r: {status:number; responseText:string; responseHeaders:string}) => resolve({
+                status: r.status, text: r.responseText,
+                tag: /^etag:[ \t]*([^\r\n]+)/im.exec(r.responseHeaders)?.[1].trim(),
+            }),
+            onerror: reject, onabort: reject, ontimeout: reject,
+        } as any);
+    });
+    const policy = cache ??= versionCache(api, version, storage, download);
+    return { policy, storage, GM_xmlhttpRequest };
+}
+export async function publicScriptVersion() {
+    if (!process.env.CRX && process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn' && secureBackend(api))
+        return (await scriptTransport()).policy.forPage();
+}
 
 function fresh(value: any) {
     const now = Date.now();
@@ -30,17 +75,22 @@ function browserInfo() {
     return { browser: match[1] === 'Edg' ? 'edge' : match[1].toLowerCase(), major: Number(match[2]) };
 }
 
-async function report(events: Metric[], session: string, client: string, storage: Storage) {
-    const api = process.env.WELEARN_API_SERVER || metadata.apiServer;
-    const version = metadata.projects.welearn.version;
+async function report(events: Metric[], session: string, client: string, storage: Storage,
+    policy: ReturnType<typeof versionCache>) {
     if (process.env.WELEARN_TELEMETRY !== '1' || process.env.COMPILE_PLATFORM !== 'welearn'
         || !secureBackend(api) || !validEvents(events) || typeof session !== 'string' || !uuid.test(session)
         || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\.\d{1,3})?$/.test(version)) throw new Error();
+    const rule = await policy.forEvents();
+    if (!rule?.sample) return;
+    events = events.filter(e => rule.features.includes(e.feature));
+    if (!events.length) return;
     pending ??= installation(storage).finally(() => { pending = undefined; });
     const install = await pending;
+    if (parseInt(install.slice(0, 8), 16) % 100 >= rule.sample) return;
     return {
+        revision: rule.revision,
         url: api + '/welearn/v2/telemetry',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-WELearn-Policy': String(rule.revision) },
         data: JSON.stringify({ install, session, batch: randomId(), client, ...browserInfo(), version, events }),
     };
 }
@@ -51,26 +101,29 @@ export async function sendExtensionReport(message: any, sender: chrome.runtime.M
             const url = new URL(sender.url!);
             return ['https:', 'http:'].includes(url.protocol) && pattern.replace(/^\*/, url.protocol.slice(0, -1)) === url.origin + '/*';
         })) throw new Error();
-    const { url, headers, data } = await report(message.events, message.session, 'extension', {
-        read: async k => (await chrome.storage.local.get(k))[k],
-        write: (k, v) => chrome.storage.local.set({ [k]: v }),
-    });
-    await fetch(url, { method: 'POST', headers, body: data, credentials: 'omit', redirect: 'error',
-        referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(5000) });
+    const policy = extensionCache();
+    const batch = await report(message.events, message.session, 'extension', extensionStore, policy);
+    if (!batch) return;
+    const accepted = await fetch(batch.url, { method: 'POST', headers: batch.headers, body: batch.data,
+        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(5000) })
+        .then(response => response.status === 202, () => false);
+    if (!accepted) await policy.rejected(batch.revision);
 }
 
 // Script managers expose their info object without an additional permission.
 declare const GM: { info?: { scriptHandler?: string } } | undefined;
 export async function sendScriptReport(events: Metric[], session: string) {
-    const { GM_getValue, GM_setValue, GM_xmlhttpRequest } = await import('$');
+    if (process.env.CRX || process.env.WELEARN_TELEMETRY !== '1') return;
+    const { storage, policy, GM_xmlhttpRequest } = await scriptTransport();
     const handler = typeof GM !== 'undefined' && GM?.info?.scriptHandler?.toLowerCase();
     const client = handler === 'tampermonkey' || handler === 'scriptcat' ? handler : 'other';
-    const { url, headers, data } = await report(events, session, client, {
-        read: async k => GM_getValue(k, null), write: async (k, v) => GM_setValue(k, v),
+    const batch = await report(events, session, client, storage, policy);
+    if (!batch) return;
+    const status = await new Promise<number>(resolve => {
+        const done = () => resolve(0);
+        GM_xmlhttpRequest({ method: 'POST', url: batch.url, headers: batch.headers, data: batch.data,
+            anonymous: true, redirect: 'error', timeout: 5000,
+            onload: (r: {status:number}) => resolve(r.status), onabort: done, onerror: done, ontimeout: done } as any);
     });
-    await new Promise<void>(resolve => {
-        const done = () => resolve();
-        GM_xmlhttpRequest({ method: 'POST', url, headers, data, anonymous: true, redirect: 'error',
-            timeout: 5000, onload: done, onabort: done, onerror: done, ontimeout: done } as any);
-    });
+    if (status !== 202) await policy.rejected(batch.revision);
 }

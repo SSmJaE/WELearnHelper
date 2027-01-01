@@ -10,6 +10,8 @@ const outcomes = {
     page: ['ready', 'unsupported', 'error'],
     parse: ['ok', 'empty', 'no_prompt', 'error'],
     match: ['reference', 'ai', 'missing', 'conflict', 'error'],
+    delivery: ['new', 'reuse'],
+    practice_src: ['reference', 'sample', 'open', 'no_key', 'parse_gap', 'unsupported'],
     coverage: ['reference', 'ai_reuse', 'ai_new', 'ai_other', 'missing', 'conflict', 'error'],
     supplement: ['ai', 'reference', 'missing', 'auth', 'forbidden', 'quota', 'rate',
         'failed', 'timeout', 'network', 'invalid', 'cancelled', 'error'],
@@ -18,9 +20,12 @@ const outcomes = {
     save: ['verified', 'accepted', 'unknown', 'failed', 'trial'],
     cause: ['auth', 'origin', 'forbidden', 'rate', 'network', 'invalid', 'other'],
 } as const;
-const kinds = ['unknown', 'choice', 'text', 'other', 'ET', 'MANIFEST', 'DATA_SOLUTION', 'APP_ONLY'] as const;
+const kinds = ['unknown', 'choice', 'text', 'other', 'ET', 'MANIFEST', 'DATA_SOLUTION', 'APP_ONLY', 'practice', 'exam'] as const;
 export type Kind = typeof kinds[number];
 export type Feature = keyof typeof outcomes;
+export function isFeature(value: unknown): value is Feature {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(outcomes, value);
+}
 export type Result<F extends Feature> = typeof outcomes[F][number];
 export interface Fact {
     feature: Feature;
@@ -47,8 +52,7 @@ function integer(value: number, max: number) {
 
 export function validFact(value: any): value is Fact {
     return !!value && typeof value === 'object' && !Array.isArray(value)
-        && Object.keys(value).length === 6 && typeof value.feature === 'string'
-        && Object.prototype.hasOwnProperty.call(outcomes, value.feature)
+        && Object.keys(value).length === 6 && isFeature(value.feature)
         && (outcomes[value.feature as Feature] as readonly string[]).includes(value.result)
         && kinds.includes(value.kind) && integer(value.course, 999999) && integer(value.unit, 999)
         && integer(value.filled, value.feature === 'auto' || value.feature === 'practice' ? 200 : 0);

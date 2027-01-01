@@ -38,6 +38,22 @@ function client({ version = '1.3.0', storage = new Map(), clock = () => now, crx
     });
 }
 
+test('a version read from another tab keeps its original expiry, including old notice responses', async () => {
+    for (const content of [envelope('1.3.1'), undefined]) {
+        const storage = new Map();
+        let t = now;
+        const first = client({storage, clock: () => t});
+        first.acceptVersion({data:[], content, checkedAt: now - 899999});
+        assert.equal(first.refreshDue(), now + 1);
+        const next = client({storage, clock: () => t});
+        let checks = 0;
+        await next.checkContent(async()=>{checks++;});
+        t++;
+        await next.checkContent(async()=>{checks++;});
+        assert.equal(checks, 1);
+    }
+});
+
 test('only the trusted stable version enables matching channel settings', () => {
     const channels = { extension: false, greasyfork: true, scriptcat: false };
     const release = { version: '1.10.0', level: 'important', summary: '更新说明', channels };
