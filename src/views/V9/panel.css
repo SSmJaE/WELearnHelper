@@ -266,9 +266,24 @@
 #eocs-helper .wl9 .folio-paper .edition a{margin-left:4px}
 #eocs-helper .wl9 .folio-paper .preface{gap:7px;margin-top:9px}
 #eocs-helper .wl9 .folio-paper .preface p{font-size:14px}
-#eocs-helper .wl9 .colophon{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:14px;margin-top:12px;border-top:1px solid #d8e6eb}
-#eocs-helper .wl9 .colophon button{display:flex;align-items:center;gap:6px;color:#41627a;font-size:13.5px}
+#eocs-helper .wl9 .colophon{display:flex;align-items:center;justify-content:space-between;gap:10px 6px;flex-wrap:wrap;padding-top:14px;margin-top:12px;border-top:1px solid #d8e6eb}
+#eocs-helper .wl9 .colophon button{display:flex;align-items:center;gap:4px;color:#41627a;font-size:13px;white-space:nowrap}
 #eocs-helper .wl9 .colophon button:hover{color:var(--blue)}
+#eocs-helper .wl9 .mailDot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#e27824;flex:none}
+#eocs-helper .wl9 .mailTools,#eocs-helper .wl9 .mailMeta{display:flex;align-items:center;gap:7px;color:#175a91;font-size:13px}
+#eocs-helper .wl9 .mailTools{justify-content:space-between;margin-bottom:12px}
+#eocs-helper .wl9 .mailTools button{display:flex;align-items:center;gap:3px;padding-block:3px}
+#eocs-helper .wl9 .mailTools button:hover{text-decoration:underline}
+#eocs-helper .wl9 .mailMeta time{margin-left:auto;color:var(--muted);font-size:12px}
+#eocs-helper .wl9 .mailRow{display:block;width:100%;text-align:left;padding:11px 5px;border-top:1px solid var(--line)}
+#eocs-helper .wl9 .mailRow:hover{background:#eff8ff}
+#eocs-helper .wl9 .mailTitle{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+#eocs-helper .wl9 .mailLog{max-height:min(42vh,330px);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin-bottom:12px}
+#eocs-helper .wl9 .letter{padding:9px 11px;border-top:1px solid var(--line)}
+#eocs-helper .wl9 .letter[data-role=maintainer]{background:#eff8ff;box-shadow:inset 3px 0 #237ec0}
+#eocs-helper .wl9 .letter p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:4px 0 0;user-select:text}
+#eocs-helper .wl9 #aux .mail9 textarea{min-height:66px}
+#eocs-helper .wl9 #aux .mail9 .actions{flex-wrap:wrap}
 @media(max-height:460px){
 #eocs-helper .wl9 .folio-head .mast,#eocs-helper .wl9 .startBook .mast{padding:11px 0 7px}
 #eocs-helper .wl9 .signature{margin-top:5px}

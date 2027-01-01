@@ -18,6 +18,7 @@ import { Answers, status } from './Answers';
 import { Toast, Tooltip, useDock, type Notice } from './Viewport';
 import { useShellMotion } from './ShellMotion';
 import { targetOf } from './Feedback';
+import { useMailbox } from './Mailbox';
 import Action from './Action';
 import fonts from './fonts.css?raw';
 import panel from './panel.css?raw';
@@ -68,6 +69,7 @@ export function Assistant({ testPage }: { testPage?: WeTestPage }) {
     const opening = !rows.length;
     const items = logs.filter(r => r.type !== 'question') as IRecord[];
     const content = useBulletins(opening, sheet === 'about', !config && !mini);
+    const inbox = useMailbox(!config && !mini);
     const action = items.find(r => r.action?.length);
     const upload = action?.action?.[0]?.children === '上传答案';
     const banners = items.filter(r => r !== action && message(r));
@@ -163,7 +165,7 @@ export function Assistant({ testPage }: { testPage?: WeTestPage }) {
                 <div className="head" onPointerDown={e => drag.start(e)}>
                     <h2><Wordmark/></h2>
                     {instruments.map(([name, title, controls]) => <button key={name}
-                        className={'icon instrument' + (name === 'about' && content.unread ? ' unread' : '')}
+                        className={'icon instrument' + (name === 'about' && (content.unread || inbox.unread) ? ' unread' : '')}
                         data-do={name} data-tip={title} aria-label={title} aria-controls={controls}
                         aria-expanded={name === 'about' ? sheet === 'about' || sheet === 'peek' : name === 'settings' ? config : undefined}
                         onMouseEnter={() => {
@@ -207,7 +209,7 @@ export function Assistant({ testPage }: { testPage?: WeTestPage }) {
                 onPointerDown={e => drag.start(e,edge)}/>)}
         </aside>
         {sheet && <SideSheet anchor={dock} open={panelState} sheet={sheet} data={content.all} opening={opening} course={course}
-            leave={leave} hold={hold} hidden={config || mini}/>}
+            leave={leave} hold={hold} hidden={config || mini} inbox={inbox}/>}
         <ConfigPanel/>
         {notice && <Toast notice={notice} close={clear} anchor={dock}/>}
         <Tooltip root={root}/>

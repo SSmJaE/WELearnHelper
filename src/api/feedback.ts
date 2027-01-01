@@ -45,14 +45,20 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 // Do not carry access data, pasted page fragments or signed links into a ticket.
 const sensitive = /(?:\bwh_[\w-]{16,}|(?:密码|账号|密钥|password|cookie|authorization|token)\s*[:：=]\s*\S|bearer\s+\S+|https?:\/\/|<\s*\/?(?:script|input|form|html|div|textarea)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b1[3-9]\d{9}\b)/i;
 
+export function feedbackNote(value: string) {
+    const note = value.trim();
+    if (!note || note.length > 2000) throw Error('请填写 1～2000 字的问题说明');
+    if (sensitive.test(note) || /\b[a-f\d]{64}\b|thread_secret|\0/i.test(note))
+        throw Error('请先移除说明里的账号、联系方式、链接或网页代码');
+    return note;
+}
+
 export function feedbackBody(input: Feedback) {
-    const note = input.note.trim();
+    const note = feedbackNote(input.note);
     const single = input.scope === 'question';
     if (!uuid.test(input.request_id) || (!single && input.scope !== 'app') ||
         !Object.prototype.hasOwnProperty.call(single ? questionKinds : appKinds, input.kind))
         throw Error('请重新选择反馈类型');
-    if (!note || note.length > 2000) throw Error('请填写 1～2000 字的问题说明');
-    if (sensitive.test(note)) throw Error('请先移除说明里的账号、联系方式、链接或网页代码');
     const pick = (value: string | undefined, pattern: RegExp) =>
         typeof value === 'string' && pattern.test(value) && !sensitive.test(value) ? value : undefined;
     const label = /^[\w:.+-]{1,128}$/;
@@ -73,7 +79,7 @@ export function feedbackBody(input: Feedback) {
     };
 }
 
-type Receipt = { id: string; state: string; replayed: boolean };
+export type Receipt = { id: string; state: string; replayed: boolean; thread?: boolean; localFailure?: boolean };
 async function post(body: object) {
     const response = await request.post('/v2/feedback/', { body });
     const result = await response.json() as { status: boolean; data?: Receipt; error?: { message: string } };
@@ -82,8 +88,8 @@ async function post(body: object) {
     return result.data;
 }
 
-export function submitFeedback(input: Feedback) {
-    return post(feedbackBody(input));
+export function submitFeedback(input: Feedback, send: (body: ReturnType<typeof feedbackBody>) => Promise<Receipt> = post) {
+    return send(feedbackBody(input));
 }
 
 // Clients using the legacy contract still send the original fields and request IDs.

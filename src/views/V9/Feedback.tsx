@@ -5,6 +5,7 @@ import { appKinds, feedbackBody, questionKinds, submitFeedback, type Feedback } 
 import type { IQuestionContent } from '@utils/logger';
 import { currentProvenance } from '../../projects/welearn/provenance';
 import { Icon } from './Art';
+import { mailbox } from './Mailbox';
 
 export type Target = {
     order?: string; prompt?: string; answer?: string; key?: string; source?: string; version?: string;
@@ -33,6 +34,7 @@ export function FeedbackForm({ target, close }: { target: Target; close: () => v
     const [review, preview] = useState<Feedback>();
     const [state, setState] = useState<'draft'|'busy'|'sent'>('draft');
     const [warning, warn] = useState('');
+    const [follow, setFollow] = useState('');
     const busy = useRef(false);
     const panel = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
@@ -66,7 +68,10 @@ export function FeedbackForm({ target, close }: { target: Target; close: () => v
         busy.current = true;
         setState('busy'); warn('');
         try {
-            await submitFeedback(review);
+            const result = await submitFeedback(review, mailbox?.submit);
+            setFollow(!mailbox ? '当前安装暂不支持追问。' : result.localFailure ?
+                '未能在本机保存跟进信息，请勿重复提交。' : result.thread ?
+                '可在「关于与通知」的「我的反馈」中查看回复。' : '这条反馈已提交，当前服务不支持追问。');
             setState('sent');
         } catch (err) {
             const status = (err as { status?: number }).status;
@@ -75,12 +80,13 @@ export function FeedbackForm({ target, close }: { target: Target; close: () => v
                 status === 401 || status === 403 ? '暂时无法提交反馈，请稍后重试。' :
                 status === 409 ? '反馈内容有变化，请返回修改后再提交。' :
                 status === 422 || status === 400 ? '请检查问题说明，移除链接和个人信息后再提交。' :
-                '没收到提交回执，请稍后重试。');
+                '未收到回执。请保留当前页面，稍后直接重试，无需重新填写。');
         } finally { busy.current = false; }
     }
-    if (state === 'sent') return <div ref={panel} className="receipt" role="status">
-        <Icon name="tick" size={28}/><strong>已收到反馈，谢谢。</strong>
-        <button className="btn" onClick={close}>完成</button>
+    if (state === 'sent') return <div ref={panel} role="status">
+        <div className="receipt"><Icon name="tick" size={28}/><strong>已收到反馈，谢谢。</strong>
+            <button className="btn" onClick={close}>完成</button></div>
+        <p className="small">{follow}</p>
     </div>;
     const check = review && feedbackBody(review);
     return <>

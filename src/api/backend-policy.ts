@@ -15,7 +15,7 @@ export function isBackendRequest(url: string, address: string, platform: string)
     return target.origin === base.origin && !target.username && !target.password && target.pathname.startsWith(prefix);
 }
 export function isFeedbackPost(route: string, method: string) {
-    return method === 'POST' && (route === '/v2/feedback/' || route === '/v2/feedback');
+    return method === 'POST' && /^\/v2\/feedback(?:\/thread)?\/?$/.test(route);
 }
 
 export function isPracticePost(route: string, method: string) {
