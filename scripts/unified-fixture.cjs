@@ -12,7 +12,6 @@ let js = String.raw`(() => {
       return {json:async()=>value};
     }}},
     '@/metadata.json': {default:{projects:{welearn:{version:'1.3.0'}}}},
-    '@utils/setting/answer-permissions':{answerPermission:async()=>!!window.allowed},
     '@src/projects/welearn/exercise/manifest/resource': {
       isManifestCourse:()=>!!window.courseXml,readManifestResource:async()=>new DOMParser().parseFromString(window.courseXml,'application/xml')
     },
@@ -30,6 +29,7 @@ function add(id, file) {
 add('../controls',prefix+'controls');
 js+="modules['@src/projects/welearn/exercise/controls']=modules['../controls'];";
 add('./unified-capture','api/unified-capture');
+add('./unified-events','api/unified-events');
 add('practice','api/unified-practice');
 add('data',prefix+'dataSolution/solver');
 add('et',prefix+'et/solver');

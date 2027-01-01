@@ -1,6 +1,33 @@
 import { angularController, ANSWER_OVERLAYS } from '@src/projects/welearn/exercise/controls';
 import type { NativeComponent, UnifiedComponent } from './unified-practice';
 
+export interface StructureNode {
+    path: string;
+    tag: string;
+    interaction: string;
+    role: string;
+    control: string;
+    option_count: number;
+}
+
+export interface StructureSnapshot {
+    version: 1;
+    nodes: StructureNode[];
+}
+
+export interface StructureChange {
+    kind: 'snapshot' | 'added' | 'removed' | 'replaced' | 'changed';
+    path: string;
+    before?: StructureNode;
+    after?: StructureNode;
+}
+
+export interface StructureTrace {
+    version: 1;
+    step: number;
+    changes: StructureChange[];
+}
+
 // The reader cannot run server-supplied code or follow URLs. It only serializes
 // existing course controls, publisher keys and the structure around them.
 const et = 'et-blank,et-select,et-choice,et-tof,et-textarea,et-sort,et-checking,et-matching';
@@ -59,6 +86,67 @@ export function collectNativeComponents(root: ParentNode = document): NativeComp
             element.matches(choices) ? 'choice' : element.getAttribute('type') || element.localName;
         return {control: 'u' + i.toString(36), key: '', element, elements, kind, options: labels(element, elements)};
     });
+}
+
+const publicTypes = new Set(('text textbox searchbox textarea group listbox combobox radiogroup radio checkbox ' +
+    'button slider switch tab dialog option menu region select choice options blank matching sort truefalse ' +
+    'et-blank et-select et-choice et-tof et-textarea et-sort et-checking et-matching').split(' '));
+function structureNode(element: Element, path: string, controls: Map<Element, string>): StructureNode {
+    const tag = element.localName.toLowerCase();
+    const type = element.getAttribute('type') || '';
+    const role = element.getAttribute('role') || '';
+    const interaction = tag.startsWith('et-') ? tag : type || role ||
+        (element.matches('[data-controltype]') ? element.getAttribute('data-controltype') || '' :
+            element.matches('[data-itemtype]') ? element.getAttribute('data-itemtype') || '' : '');
+    const option_count = Math.min(250, element.querySelectorAll('option,li,et-option,[role="option"]').length);
+    return {
+        path,
+        tag: /^[a-z][a-z0-9-]{0,47}$/.test(tag) && !privateText.test(tag) ? tag : 'unknown',
+        interaction: publicTypes.has(interaction) ? interaction : '',
+        role: publicTypes.has(role) ? role : '',
+        control: controls.get(element) || '',
+        option_count,
+    };
+}
+
+/** Export only bounded structure metadata. No text, values, ids or selections leave the page. */
+export function exportStructure(root: ParentNode = document, fields: NativeComponent[] = collectNativeComponents(root)): StructureSnapshot {
+    const controls = new Map<Element, string>(fields.map(field => [field.element, field.control]));
+    const nodes: StructureNode[] = [];
+    const body = root instanceof Document ? root.body : root;
+    const visit = (element: Element, path: string, depth: number) => {
+        if (nodes.length >= 400 || depth > 48 || path.length > 128 || hidden(element) || element.hasAttribute('inert')) return;
+        const relevant = element.matches('input,textarea,select,[data-controltype],[data-itemtype],[role]') ||
+            element.localName.includes('-') || controls.has(element);
+        if (relevant) nodes.push(structureNode(element, path, controls));
+        let index = 0;
+        for (const child of Array.from(element.children)) visit(child, path + '.' + index++, depth + 1);
+    };
+    let index = 0;
+    for (const child of Array.from(body?.children || [])) visit(child, String(index++), 0);
+    return {version: 1, nodes};
+}
+
+export function hasUnknownComponent(root: ParentNode = document): boolean {
+    return Array.from(root.querySelectorAll<HTMLElement>('*')).some(element =>
+        element.localName.includes('-') && !hidden(element) && !element.closest('et-blank,et-select,et-choice,et-tof,et-textarea,et-sort,et-checking,et-matching')
+    );
+}
+
+export function diffStructure(before: StructureSnapshot | undefined, after: StructureSnapshot, step: number): StructureTrace {
+    const previous = new Map((before?.nodes || []).map(node => [node.path, node]));
+    const current = new Map(after.nodes.map(node => [node.path, node]));
+    const changes: StructureChange[] = [];
+    const same = (a: StructureNode | undefined, b: StructureNode | undefined) =>
+        !!a && !!b && a.tag === b.tag && a.interaction === b.interaction && a.role === b.role &&
+        a.control === b.control && a.option_count === b.option_count;
+    for (const [path, node] of current) {
+        const old = previous.get(path);
+        if (!old) changes.push({kind: before ? 'added' : 'snapshot', path, after: node});
+        else if (!same(old, node)) changes.push({kind: old.tag === node.tag ? 'changed' : 'replaced', path, before: old, after: node});
+    }
+    if (before) for (const [path, node] of previous) if (!current.has(path)) changes.push({kind: 'removed', path, before: node});
+    return {version: 1, step: Math.max(1, Math.min(100000, step)), changes: changes.slice(0, 256)};
 }
 
 export function runtimeReferences(fields: NativeComponent[]): UnifiedComponent[] {
@@ -120,7 +208,8 @@ export function serializeCourse(root: ParentNode, fields: NativeComponent[]) {
         if (['input','br','hr','img','source','area','col','wbr','track','param'].includes(tag)) return begin;
         // A custom text box can keep the learner's input directly in a text
         // node, without an input.value or contenteditable attribute.
-        const privateBody = tag === 'textarea' || el.matches('[role="textbox"],[role="searchbox"],[role="combobox"]');
+        const privateBody = tag === 'textarea' || el.matches('[role="textbox"],[role="searchbox"],[role="combobox"]') ||
+            (tag.includes('-') && !tag.startsWith('et-'));
         return begin + (privateBody ? '' : children()) + '</' + tag + '>';
     };
     const body = root instanceof Document ? root.body : root;

@@ -1,25 +1,24 @@
 import request from '@utils/polyfill/request';
-import { answerPermission } from '@utils/setting/answer-permissions';
 import metadata from '@/metadata.json';
 import type { Answer } from '@src/projects/welearn/exercise/main';
 import { isManifestCourse, readManifestResource } from '@src/projects/welearn/exercise/manifest/resource';
-import { collectNativeComponents, runtimeReferences, sanitizeEtXml, serializeCourse } from './unified-capture';
+import { collectNativeComponents, diffStructure, exportStructure, hasUnknownComponent, runtimeReferences, sanitizeEtXml, serializeCourse } from './unified-capture';
+import { practiceEvents } from './unified-events';
 
-export { collectNativeComponents, sanitizeEtXml };
+export { collectNativeComponents, diffStructure, exportStructure, hasUnknownComponent, sanitizeEtXml };
 export const UNIFIED_BUILD_ENABLED = process.env.WELEARN_UNIFIED === '1';
-export async function readUnifiedConsent() {
-    return answerPermission('unifiedPractice');
-}
 
 type Resource = 'dom' | 'xml' | 'components';
 type Resources = { dom?: string; xml?: string; components?: UnifiedComponent[] };
+type Structure = ReturnType<typeof exportStructure>;
+type StructureTrace = ReturnType<typeof diffStructure>;
 export interface UnifiedComponent { control: string; kind: string; key: string | string[]; options?: string[] }
 export interface NativeComponent extends UnifiedComponent { element: HTMLElement; elements: HTMLElement[] }
 type Status = 'readback_ok' | 'readback_failed' | 'unbound' | 'changed' | 'displayed';
 type Issue = 'new_layout' | 'unknown_layout' | 'unbound' | 'readback_failed' | 'missing_items' | 'missing_material' | 'unknown_type';
 type Mode = 'off' | 'shadow' | 'active';
 interface Reply { protocol: 1; mode: Mode; render: string; revision: string; sample: boolean }
-interface Plan extends Reply { want: Resource[]; ttl: number }
+interface Plan extends Reply { want: Resource[]; ttl: number; diagnostics?: boolean }
 interface Slot { key: string; control: string; answer: string[]; options: string[]; status: string; source?: string }
 interface Question { kind: string; slots: Slot[]; prompt: string; options: string[] }
 interface Result extends Reply { questions: Question[]; issues: Issue[]; receipt: string }
@@ -33,6 +32,16 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 const digest = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(b=>b.toString(16).padStart(2,'0')).join('');
 let navigation = 0;
 let lastObserved = '';
+let structureStep = 0;
+let lastStructure: Structure | undefined;
+let lastStructureHref = '';
+const interactionEvents = practiceEvents();
+function resetTrace() {
+    interactionEvents.reset();
+    lastStructure = undefined;
+    lastStructureHref = '';
+    structureStep = 0;
+}
 
 function requireState(ok: unknown): asserts ok {
     if (!ok) throw new Error('Practice snapshot unavailable');
@@ -62,7 +71,7 @@ function structuralLayout(root: ParentNode, fields: NativeComponent[]) {
     return digest(JSON.stringify([tags,fields.map(f=>[f.kind,f.elements.length,f.options?.length])]));
 }
 
-async function environment(root: ParentNode, sequence: number, available: Resource[]) {
+async function environment(root: ParentNode, sequence: number, available: Resource[], events: ReturnType<typeof interactionEvents.next>) {
     const children = Math.min(root.querySelectorAll('iframe').length,1000);
     const missing = ['source'];
     if (children) missing.push('frames');
@@ -82,7 +91,7 @@ async function environment(root: ParentNode, sequence: number, available: Resour
         const status = (entry as any).responseStatus;
         assets.push({kind,path_hash:await digest(url.pathname),outcome: !status ? 'unknown' : status < 400 ? 'ok':'failed'});
     }
-    return {version:metadata.projects.welearn.version,frame:window.top === window?'top':'embedded',children,navigation:Math.min(100000,sequence),assets,missing};
+    return {version:metadata.projects.welearn.version,frame:window.top === window?'top':'embedded',children,navigation:Math.min(100000,sequence),assets,missing,events:events.events,limited:events.limited};
 }
 
 async function post<T>(route: 'plan'|'parse'|'sample'|'result', body: unknown): Promise<T> {
@@ -120,22 +129,26 @@ function unchangedValue(field: NativeComponent) {
 
 export async function discoverUnifiedPage(root: ParentNode = document, signal?: AbortSignal, observeOnly=false) {
     if (!UNIFIED_BUILD_ENABLED || signal?.aborted || !lessons.has(location.origin) ||
-        root.querySelector('.itemDiv .test_hov,#spSubmit,input[type="password"],input[type="file"],[data-controltype="gdctestmyself"],[data-click*="pretest"],[data-controltype="writing"],[data-controltype="upload"]')) return;
+        root.querySelector('.itemDiv .test_hov,#spSubmit,input[type="password"],input[type="file"],[data-controltype="gdctestmyself"],[data-click*="pretest"],[data-controltype="writing"],[data-controltype="upload"]')) {
+        resetTrace();
+        lastObserved = '';
+        return;
+    }
     const href=location.href;
+    if (href !== lastStructureHref) resetTrace();
     const fields=collectNativeComponents(root);
-    if (!fields.length && !root.querySelector('[data-controltype],et-item,.question,.cloze,[role="radiogroup"],[data-question]')) return;
+    if (!fields.length && !root.querySelector('[data-controltype],et-item,.question,.cloze,[role="radiogroup"],[data-question]') && !hasUnknownComponent(root)) return;
     const values=fields.map(unchangedValue);
     const html=serializeCourse(root,fields);
-    const signature=await digest(href+'\n'+html);
+    const structure=exportStructure(root,fields);
+    const signature=await digest(href+'\n'+html+'\n'+JSON.stringify(structure));
     if (signal?.aborted || href !== location.href) throw new ChangedPage();
-    if (observeOnly && (signature===lastObserved || !await readUnifiedConsent())) return;
+    if (observeOnly && signature===lastObserved) return;
     lastObserved=signature;
     const sequence=++navigation;
     const context=await currentContext(href);
     const layout=await structuralLayout(root,fields);
     const render=crypto.randomUUID();
-    const consent=await readUnifiedConsent();
-    if (observeOnly && !consent) return;
     const available: Resource[]=['dom'];
     if (fields.some(f=>f.kind.startsWith('et-'))) available.push('components');
     const manifestLoaded=performance.getEntriesByType?.('resource').some(entry=>{
@@ -154,11 +167,22 @@ export async function discoverUnifiedPage(root: ParentNode = document, signal?: 
         if(checkInputs && serializeCourse(root,fields)!==html) throw new ChangedPage();
     }
     guard();
-    const base={protocol:1,render,layout,context,available,expected:fields.length||null,consent};
+    const base={protocol:1,render,layout,context,available,expected:fields.length||null,diagnostics:true};
     const plan=await post<Plan>('plan',base).finally(guard);
     guard();
     requireState(matches(plan,render) && Array.isArray(plan.want) && plan.want.includes('dom') && plan.want.every(w=>available.includes(w)));
-    if(plan.mode==='off') return;
+    const collecting=plan.mode!=='off' && plan.diagnostics===true;
+    if (!collecting) {
+        resetTrace();
+        if (observeOnly || plan.mode==='off') return;
+    }
+    let structureTrace: StructureTrace | undefined;
+    if (collecting) {
+        structureTrace=diffStructure(lastStructure,structure,++structureStep);
+        lastStructure=structure;
+        lastStructureHref=href;
+    }
+    const interactionTrace=structureTrace ? interactionEvents.next(structureTrace.changes) : undefined;
     const resources: Resources={dom:html};
     if(plan.want.includes('components')) resources.components=runtimeReferences(fields);
     if(plan.want.includes('xml')) {
@@ -166,31 +190,27 @@ export async function discoverUnifiedPage(root: ParentNode = document, signal?: 
         catch { /* The server can still diagnose a missing resource from the DOM. */ }
     }
     guard();
-    const stillAllowed=consent && await readUnifiedConsent();
-    if (observeOnly && !stillAllowed) return;
-    guard();
-    const input={...base,consent:stillAllowed,revision:plan.revision,resources};
+    const input={...base,revision:plan.revision,resources,...(structureTrace ? {structure:structureTrace} : {})};
     const parsed=await post<Result>('parse',input).finally(guard);
     guard();
     requireState(matches(parsed,render) && parsed.revision===plan.revision && parsed.mode===plan.mode);
     validate(parsed,fields);
     let sampled=false;
     async function sample(reason: Issue) {
-        if(sampled || !consent || !parsed.receipt || !await readUnifiedConsent()) return;
-        const env=await environment(root,sequence,available);
-        if(sampled || signal?.aborted || sequence!==navigation || href!==location.href || !await readUnifiedConsent()) return;
+        if(sampled || !parsed.receipt || !interactionTrace) return;
+        const env=await environment(root,sequence,available,interactionTrace);
+        if(sampled || signal?.aborted || sequence!==navigation || href!==location.href) return;
         sampled=true;
         await post('sample',{...input,receipt:parsed.receipt,reason,environment:env});
     }
     if(parsed.sample) await sample(parsed.issues[0] || 'new_layout').catch(()=>undefined);
     guard();
     return {parsed,fields,values,guard,manifest:!!resources.xml,sample,async report(results: {control:string;status:Status}[]) {
-        if(!consent || !parsed.receipt || !results.length || signal?.aborted || sequence!==navigation ||
-            location.href!==href || !await readUnifiedConsent()) return;
+        if(!collecting || !parsed.receipt || !results.length || signal?.aborted || sequence!==navigation || location.href!==href) return;
         const failure=results.find(r=>r.status==='readback_failed'||r.status==='unbound');
         if(failure) await sample(failure.status==='unbound'?'unbound':'readback_failed').catch(()=>undefined);
-        if(signal?.aborted || sequence!==navigation || href!==location.href || !await readUnifiedConsent()) return;
-        await post('result',{protocol:1,render,receipt:parsed.receipt,results});
+        if(signal?.aborted || sequence!==navigation || href!==location.href) return;
+        await post('result',{protocol:1,render,receipt:parsed.receipt,results,diagnostics:true});
     }};
 }
 
@@ -313,10 +333,10 @@ export async function reportUnified(answers:Answer[], unresolved?:Answer[]) {
 export function watchPracticeStructure(busy:()=>boolean) {
     if (!UNIFIED_BUILD_ENABLED || !lessons.has(location.origin)) return;
     const abort=new AbortController();
+    interactionEvents.attach(document,abort.signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const scan=async()=>{
-        if (document.hidden || abort.signal.aborted || busy() || !await readUnifiedConsent()) return;
-        if (busy() || abort.signal.aborted) return;
+        if (document.hidden || abort.signal.aborted || busy()) return;
         await discoverUnifiedPage(document,abort.signal,true);
     };
     const queue=()=>{
@@ -324,10 +344,12 @@ export function watchPracticeStructure(busy:()=>boolean) {
         timer=setTimeout(()=>{void scan().catch(()=>undefined)},900);
     };
     const observer=new MutationObserver(records=>{
-        if(records.some(record=>Array.from(record.addedNodes).some(n=>n.nodeType===1 &&
-            !(n as Element).closest('#eocs-helper,#welearn-helper,[data-welearn-helper],.xm_answer,.xm_ai_answer')))) queue();
+        if(records.some(record=>
+            record.type === 'childList' && (record.addedNodes.length || record.removedNodes.length) ||
+            record.type === 'attributes' && ['class','data-controltype','data-itemtype','role','type','name','disabled'].includes(record.attributeName || '')
+        )) queue();
     });
-    observer.observe(document.body,{childList:true,subtree:true});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','data-controltype','data-itemtype','role','type','name','disabled']});
     window.addEventListener('pagehide',()=>{clearTimeout(timer);abort.abort();observer.disconnect()},{once:true});
     queue();
 }
