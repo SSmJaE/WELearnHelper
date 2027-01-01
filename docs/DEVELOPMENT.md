@@ -19,6 +19,17 @@ python scripts/release.py --verify
 - 用户脚本不压缩代码，保留原有名称和命名空间。React 和 React DOM 通过脚本头的 `@require` 加载。其他构建依赖及版本见 [package.json](../package.json) 和 [pnpm-lock.yaml](../pnpm-lock.yaml)。
 - 本地课程存档、实际页面和个人配置不随仓库或安装包分发。仓库内的测试使用合成数据。另用独立浏览器配置实装扩展、油猴和脚本猫，分别验证旧版和候选版的查题、刷新与安装编号。课程页面仅使用本地样本，禁止测试提交。
 
+## 用户脚本的统计模块
+
+仅 WELearn 用户脚本在构建时启用 `WELEARN_TELEMETRY=1` 且服务端策略允许时使用。扩展沿用包内实现。现有事件入口保留在主脚本，传给模块的只有临时对象标记、已校验的枚举与数字和批量提交函数。模块负责同一对象的事件去重和排队，主脚本再次校验批次和采样。模块本身应按主脚本同等标准审阅，签名校验不提供运行时隔离。
+
+- [打包工具](../scripts/telemetry-module.cjs)从 [telemetry-events.ts](../src/api/telemetry-events.ts)生成独立 ES 模块。接口版本为 1，导出 `create(send)`，返回事件记录函数。禁止运行时依赖和外部导入。更新模块不能添加主脚本和服务端尚不支持的事件字段。
+- 正式服务的构建固定使用[统计模块公钥](../scripts/telemetry-public-key.txt)，格式为 Ed25519 SPKI DER 的 Base64。CI 同时读取仓库变量 `WELEARN_TELEMETRY_PUBLIC_KEY`。提供的值与文件不一致时构建失败，未提供时仍用文件。校验发布包时再次检查脚本中的公钥。轮换公钥需要同步更新文件、仓库变量并重新分发主脚本。
+- 离线签名命令为 `node scripts/telemetry-module.cjs --sign 2 0000000002.json`。密钥管理工具经标准输入提供 PEM，输出文件只含模块和签名，控制台只显示公钥。私钥不得进入仓库、CI、前端构建环境或网关。
+- 其他后端可配置独立的公钥，未提供时只接受与源码匹配的第 1 版。用 `node scripts/telemetry-module.cjs --fixed 1 0000000001.json` 从同一份源码和锁定依赖生成。两种模式均拒绝用响应中的公钥或摘要建立信任。
+- [加载器](../src/api/telemetry-module.ts)沿用 GM 存储和原有后端。版本检查每 15 分钟按需刷新，模块版本不变就复用缓存。下载和读取缓存时均校验，然后以 Blob URL 交给原生 `import()`，完成后释放 URL。严格 CSP 或缺少所需的 Web Crypto 能力时本页可跳过统计。已验证但导入失败的新版单独暂存，成功初始化后才替换可用版本。失败的统计不阻塞查题。
+- 装包复测覆盖普通页、首次下载遇到严格 CSP、并发标签、重启、不可用和被修改的更新、正常升级与停收。发布前核对目标分发渠道对动态模块的要求。签名只证明模块来源，用户仍能读取收到的代码。
+
 ## 分支与合并
 
 日常从 `develop` 建 `feat/主题` 或 `fix/主题` 分支，一个功能或修复对应一个提交。通过 PR 合入 `develop`。发版时从 `develop` 向 `master` 提 PR，检查通过后选 Create a merge commit，保留更新日志引用的提交。发版后将 `develop` 快进到 `master`。如有并行改动，通过 PR 同步。

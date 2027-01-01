@@ -18,7 +18,7 @@ export function startVersionUpdates() {
                 await WELearnAPI.checkVersion();
                 retryAt = 0;
             } catch {
-                retryAt = Date.now() + 5 * 60_000;
+                retryAt = Date.now() + 60_000;
             } finally {
                 busy = false;
             }

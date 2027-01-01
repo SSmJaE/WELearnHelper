@@ -1,5 +1,5 @@
 import metadata from '@/metadata.json';
-import { sendExtensionReport } from '@src/api/telemetry-transport';
+import { publicExtensionVersion, sendExtensionReport } from '@src/api/telemetry-transport';
 import { credentialHeaders, isBackendRequest, isFeedbackPost, isPracticePost, quotaHeaders } from '@src/api/backend-policy';
 const api = (process.env.WELEARN_API_SERVER || metadata.apiServer).replace(/\/$/, '');
 const secretKey = `backendToken:${api}`;
@@ -19,6 +19,14 @@ async function handle(message: any, sender: chrome.runtime.MessageSender) {
         if (/\/v2\/(admin|payments|telemetry)(\/|$)/.test(decodeURIComponent(target.pathname))) throw new Error('Management endpoints are unavailable from course pages');
         const prefix = new URL(api).pathname.replace(/\/$/, '') + '/' + process.env.COMPILE_PLATFORM;
         const route = target.pathname.slice(prefix.length);
+        if (process.env.WELEARN_TELEMETRY === '1' && route === '/version/' && init?.method === 'POST' &&
+            !target.search && !target.hash && typeof init.body === 'string' && init.body.length <= 160) {
+            const body = JSON.parse(init.body);
+            if (body?.content_schema === 1 && body.version === metadata.projects.welearn.version) {
+                const data = await publicExtensionVersion();
+                if (data) return { text: JSON.stringify(data), ok: true, status: 200 };
+            }
+        }
         if (!isFeedbackPost(route, init?.method) && !isPracticePost(route, init?.method)) {
             const stored = await chrome.storage.local.get(secretKey);
             if (stored[secretKey]) headers.set('Authorization', credentialHeaders('/request', stored[secretKey], api).Authorization);

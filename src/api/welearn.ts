@@ -44,7 +44,7 @@ interface IGetCourseCatalog {
     app: string[];
 }
 
-type ICheckVersionReturn = ICommonResponse<string[]> & {content?:unknown};
+type ICheckVersionReturn = ICommonResponse<string[]> & {content?:unknown; checkedAt?:number};
 type IQueryByTaskIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IQueryByQuestionIdResponse = ICommonResponse<IQuestionWithAnswer[]>;
 type IGetCourseCatalogResponse = ICommonResponse<IGetCourseCatalog>;
@@ -61,14 +61,11 @@ export class WELearnAPI {
     }
 
     private static async loadVersion() {
-        const response = await request.post<ICheckVersionReturn>("/version/", {
-            body: {
-                version: metadata.projects.welearn.version,
-                content_schema: 1,
-            },
-        });
-
-        const returnJson = await response.json();
+        const shared = !process.env.CRX && process.env.WELEARN_TELEMETRY === '1'
+            ? await (await import('./telemetry-transport')).publicScriptVersion() : undefined;
+        const returnJson = shared ?? await (await request.post<ICheckVersionReturn>("/version/", {
+            body: { version: metadata.projects.welearn.version, content_schema: 1 },
+        })).json();
 
         if (returnJson.status === false) {
             throw new Error(backendErrorToString(returnJson.error));
@@ -76,7 +73,7 @@ export class WELearnAPI {
             // Earlier servers sent a maintenance note through the public version route.
             const messages = (Array.isArray(returnJson.data) ? returnJson.data : [])
                 .filter(message => typeof message === 'string' && !message.startsWith('题库服务；AI 输出为候选答案'));
-            acceptVersion({data:messages,content:returnJson.content});
+            acceptVersion({data:messages,content:returnJson.content,checkedAt:returnJson.checkedAt});
             await setValue("VERSION_INFO", messages);
         }
     }
