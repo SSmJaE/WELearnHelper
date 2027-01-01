@@ -2,6 +2,7 @@ import { store } from "@/src/store";
 import { sleep } from "@/src/utils";
 import logger from "@/src/utils/logger";
 
+import { isDesktopTest } from "../pages";
 import { getAnswers, isFinished } from "./parser";
 import { hackPlaySound } from "./utils";
 
@@ -66,7 +67,7 @@ function notify() {
     }
 }
 
-if (location.href.includes(".sflep.com/test/") || location.href.includes("wetest.sflep.com/Test")) {
+if (isDesktopTest(location)) {
     // iife不允许顶层await
     (async () => {
         await watcher();

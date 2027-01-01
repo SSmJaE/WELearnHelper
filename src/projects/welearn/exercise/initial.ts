@@ -109,7 +109,7 @@ export function initializeExercise() {
         });
     }
 
-    if (location.href.includes("centercourseware.sflep.com")) {
+    if (location.hostname === "centercourseware.sflep.com") {
         let bufferUrl = "";
         let pageWork: AbortController | undefined;
         let retry: ReturnType<typeof setTimeout> | undefined;
