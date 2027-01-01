@@ -33,11 +33,13 @@ function problem(error: unknown): Result<'supplement'> {
     if (e?.message === '无法连接后端服务' || e?.message === '扩展后端请求失败') return 'network';
     return 'error';
 }
-async function awaitAnswer(route: string, body: object, signal?: AbortSignal, progress?: AnswerProgress): Promise<AnswerJob> {
+async function awaitAnswer(route: string, body: object, signal?: AbortSignal, progress?: AnswerProgress,
+    scene: 'practice' | 'exam' = route === '/v2/answer/' ? 'practice' : 'exam'): Promise<AnswerJob> {
     check(signal);
     let outcome: Result<'supplement'> | undefined;
     try {
-        const job = await readAnswer(route, body, signal, reason => { outcome = reason; }, progress);
+        const job = await readAnswer(route, body, signal, reason => { outcome = reason; },
+            delivery => record({}, 'delivery', delivery, scene), progress);
         outcome = job.status === 'missing' || (!job.answer?.trim() && !job.answer_id)
             ? 'missing' : job.source === 'ai_candidate' ? 'ai' : 'reference';
         return job;
@@ -46,11 +48,12 @@ async function awaitAnswer(route: string, body: object, signal?: AbortSignal, pr
         outcome = signal?.aborted ? 'cancelled' : outcome ?? problem(error);
         throw error;
     } finally {
-        record({}, 'supplement', outcome ?? 'error');
+        record({}, 'supplement', outcome ?? 'error', scene);
     }
 }
 async function readAnswer(route: string, body: object, signal: AbortSignal | undefined,
-    observe: (result: Result<'supplement'>) => void, progress?: AnswerProgress): Promise<AnswerJob> {
+    observe: (result: Result<'supplement'>) => void, delivered: (kind: Result<'delivery'>) => void,
+    progress?: AnswerProgress): Promise<AnswerJob> {
     const deadline = Date.now() + 50000;
     const result = await request.post(route, { body });
     let envelope = await result.json() as { status: boolean; data: AnswerJob; error?: { message: string } };
@@ -68,7 +71,10 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
         const job = envelope.data;
         const quota = (job as AnswerJob & { quota?: AiQuota }).quota;
         if (!jobId && job.delivery === 'new' && quota) acceptQuota(quota, true);
-        if (!jobId && (job.delivery === 'new' || job.delivery === 'reuse')) delivery = job.delivery;
+        if (!jobId && (job.delivery === 'new' || job.delivery === 'reuse')) {
+            delivery = job.delivery;
+            delivered(delivery);
+        }
         if (jobId && job.id !== jobId) {
             observe('invalid');
             throw new Error('Invalid answer job');
@@ -80,9 +86,12 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
                 observe('invalid');
                 throw new Error('Invalid answer response');
             }
+            if (delivery === 'new' && !job.answer && !job.answer_id && job.status === 'completed')
+                void refreshQuota(false, true);
             return delivery ? { ...job, delivery } : job;
         }
         if (job.status === 'failed') {
+            if (delivery === 'new') void refreshQuota(false, true);
             observe('failed');
             throw new Error(job.error || 'AI answer failed');
         }
@@ -161,7 +170,7 @@ export async function reviseAnswer(questionKey: string, kind: number | string, e
     check(signal);
     const job = await awaitAnswer('/v2/bank/answer/', {
         question_key: questionKey, allow_ai: true, ...options,
-    }, signal, progress);
+    }, signal, progress, typeof kind === 'number' ? 'exam' : 'practice');
     check(signal);
     if (job.question_key && job.question_key !== questionKey || !job.answer?.trim() || job.source !== 'ai_candidate')
         throw new Error('No new draft');

@@ -86,7 +86,7 @@ test('aborted DOM requests do not fall back or run AI', async () => {
 });
 const id = '12345678-1234-1234-1234-123456789abc';
 function provider(responses) {
-    const calls = [], events = [], waits = [], exports = {}, controller = new AbortController();
+    const calls = [], events = [], waits = [], balances = [], exports = {}, controller = new AbortController();
     const send = async (...args) => {
         calls.push(args);
         const next = responses.shift();
@@ -94,9 +94,9 @@ function provider(responses) {
         return { json: async () => next };
     };
     const telemetry = { record(_attempt, feature, result) { events.push([feature, result]); } };
-    vm.runInNewContext(providerSource, { exports, Error, require: id => id === './ai-quota' ? {acceptQuota(){}, refreshQuota(){}} : id === './telemetry' ? telemetry : id.endsWith('/writing') ? { writingBody: async () => ({}) } : id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: { post: send, get: send } }), Date, Promise,
+    vm.runInNewContext(providerSource, { exports, Error, require: id => id === './ai-quota' ? {acceptQuota(){}, refreshQuota(...args){balances.push(args);}} : id === './telemetry' ? telemetry : id.endsWith('/writing') ? { writingBody: async () => ({}) } : id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: { post: send, get: send } }), Date, Promise,
         setTimeout: (callback, ms) => { waits.push(ms); return setTimeout(callback, 1); }, clearTimeout, URL, URLSearchParams });
-    return { run: exports.backendAnswerProvider, byKey: exports.backendBankAnswer, calls, controller, events, waits };
+    return { run: exports.backendAnswerProvider, byKey: exports.backendBankAnswer, calls, controller, events, waits, balances };
 }
 test('only one terminal observation per supplement, with slower polling on long jobs', async () => {
     const ongoing = {status: true, data: {id, status: 'running'}};
@@ -164,7 +164,7 @@ test('writing sends the parsed prompt only and carries delivery through a poll',
     assert.equal(answer.delivery, 'new');
     assert.deepEqual(Object.keys(f.calls[0][1].body.parsed_choice), ['question_id','question_type','question_text']);
     assert.doesNotMatch(JSON.stringify(f.calls), /private/);
-    assert.deepEqual(f.events, [['supplement','ai']]);
+    assert.deepEqual(f.events, [['delivery','new'],['supplement','ai']]);
 });
 test('automatic collection uses only the course reference and content route, with no AI request',async()=>{
     const f=provider([{status:true,data:{collected:1}}]);
@@ -318,5 +318,17 @@ test('both transports distinguish personal and global quotas and explain how to 
         const matches = e => expected.test(e.message) && e.status === status && e.aiQuota === (status === 429);
         await assert.rejects(t.requestForExtension('/v2/answer/'),matches);
         await assert.rejects(t.requestForUserscript('/v2/answer/'),matches);
+    }
+});
+
+test('re-read balance only for own failed or abstained jobs after polling',async()=>{
+    for(const delivery of ['new','reuse']){
+        for(const status of ['failed','completed']){
+            const f=provider([{status:true,data:{id,status:'queued',delivery}}, {status:true,data:{id,status,answer:null}}]);
+            if (status==='failed') await assert.rejects(f.run({}));
+            else await f.run({});
+            assert.deepEqual(f.events.filter(([op])=>op==='delivery'),[['delivery',delivery]]);
+            assert.deepEqual(f.balances,delivery==='new'?[[false,true]]:[]);
+        }
     }
 });
