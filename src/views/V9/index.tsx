@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { store, useStore } from '@store';
+import type { WeTestPage } from '@src/projects/welearn/pages';
 import type { IQuestionRecord, IRecord } from '@utils/logger';
 import { ConfigPanel, openSettings } from '../Config';
 import { useQuotaReminders } from '../Config/Quota';
@@ -39,7 +40,14 @@ function Logs({ banners }: { banners: IRecord[] }) {
     </div>)}</>;
 }
 
-export function Assistant() {
+const testViews: Record<WeTestPage, [string, string]> = {
+    classList: ['班级测试列表', '选择已完成的测试，查看是否开放回顾。'],
+    onlineList: ['WeTest 测试列表', '选择已完成的测试，查看是否开放回顾。'],
+    info: ['测试详情', '回顾开放后，可从测试详情查看成绩。'],
+    review: ['试卷回顾', '请在原页面查看已公布的试题和解析。'],
+};
+
+export function Assistant({ testPage }: { testPage?: WeTestPage }) {
     const { visibility, userSettings, logs, queryControl } = useStore();
     const mini = visibility.floating || !visibility.log;
     const root = useRef<HTMLDivElement>(null);
@@ -169,9 +177,11 @@ export function Assistant() {
                         }}><Instrument name={name}/></button>)}
                 </div>
                 <div className={'sessionArea' + (opening ? ' welcome' : '')}>
-                    {opening && <Opening data={content.front}/>}
-                    {opening && <Logs banners={banners}/>}
-                    {opening && action && <div className="launchRow">
+                    {testPage ? <div className="launchRow" role="status">
+                        <div><strong>{testViews[testPage][0]}</strong><p>{testViews[testPage][1]}</p></div>
+                    </div> : opening && <Opening data={content.front}/>}
+                    {!testPage && opening && <Logs banners={banners}/>}
+                    {!testPage && opening && action && <div className="launchRow">
                         <div><strong>{upload ? '已进入答案解析页' : exam ? '检测到当前位于测试页面' : '已进入课程练习'}</strong>
                             <p>{upload ? '可以把本页的参考答案收录到题库。' : '查询本页答案，悬停查看单题详情。'}</p></div>
                         {action.action?.map((item,i) => <Action key={i} className="primary" {...item}/>)}

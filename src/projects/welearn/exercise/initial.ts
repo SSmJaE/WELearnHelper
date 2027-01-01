@@ -114,7 +114,7 @@ export function initializeExercise() {
         const runner=(pageWindow as any).WELearnExercise;
         return activityBusy() || navigationPending() || runner?.busy || runner?.managed || store.userSettings.autoCourseRun;
     });
-    if (location.href.includes("centercourseware.sflep.com") ||
+    if (location.hostname === "centercourseware.sflep.com" ||
         (process.env.WELEARN_UNIFIED === '1' && location.hostname === 'appcourse.sflep.com')) {
         let bufferUrl = "";
         let pageWork: AbortController | undefined;

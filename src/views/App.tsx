@@ -1,4 +1,5 @@
 import { css, Global, Theme, ThemeProvider } from "@emotion/react";
+import type { WeTestPage } from "@src/projects/welearn/pages";
 
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Assistant } from "./V9";
@@ -22,7 +23,7 @@ export const theme: Theme = {
     },
 };
 
-export default function App() {
+export default function App({ testPage }: { testPage?: WeTestPage }) {
     return (
         <>
             <Global
@@ -42,7 +43,7 @@ export default function App() {
             ></Global>
             <ThemeProvider theme={theme}>
                 <ErrorBoundary>
-                    <Assistant />
+                    <Assistant testPage={testPage} />
                 </ErrorBoundary>
             </ThemeProvider>
         </>
