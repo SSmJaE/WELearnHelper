@@ -167,6 +167,14 @@ export function runtimeReferences(fields: NativeComponent[]): UnifiedComponent[]
             if (typeof value !== 'string' && typeof value !== 'number') continue;
             key = blank(String(value).trim());
             if (!key || key.length > 24000) continue;
+            if (field.kind === 'et-select') {
+                const selects = field.element.querySelectorAll('select');
+                if (selects.length !== 1 || selects[0].multiple || !/^(?:choice)?\d+$/.test(key)) continue;
+                // A numeric ET key denotes choiceN, even when the visible order is shuffled.
+                if (!key.startsWith('choice')) key = 'choice' + key;
+                const entries = Array.from(selects[0].options).filter(o => o.value === key);
+                if (entries.length !== 1 || entries[0].matches(':disabled')) continue;
+            }
         }
         output.push({control: field.control, kind: field.kind, key});
     }
@@ -208,7 +216,7 @@ export function serializeCourse(root: ParentNode, fields: NativeComponent[]) {
         if (['input','br','hr','img','source','area','col','wbr','track','param'].includes(tag)) return begin;
         // A custom text box can keep the learner's input directly in a text
         // node, without an input.value or contenteditable attribute.
-        const privateBody = tag === 'textarea' || el.matches('[role="textbox"],[role="searchbox"],[role="combobox"]') ||
+        const privateBody = el.matches('textarea,et-blank,et-textarea,et-tof,[role="textbox"],[role="searchbox"],[role="combobox"]') ||
             (tag.includes('-') && !tag.startsWith('et-'));
         return begin + (privateBody ? '' : children()) + '</' + tag + '>';
     };

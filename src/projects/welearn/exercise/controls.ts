@@ -2,6 +2,17 @@
 export const ANSWER_OVERLAYS = '.xm_question_info,.xm_answer,.xm_ai_answer,.answer_errors,[data-welearn-helper],#welearn-helper,#eocs-helper';
 export const pageWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
+/** ET option values are publisher IDs, not positions in the displayed list. */
+export function selectValue(element: Element, label: string) {
+    const controls = element.querySelectorAll('select');
+    if (controls.length !== 1 || controls[0].multiple || controls[0].disabled) return;
+    const options = Array.from(controls[0].options).filter(o => o.value !== '' && o.value !== '?');
+    const matches = options.filter(o => o.label.replace(/\s+/g, ' ').trim() === label);
+    if (matches.length !== 1 || matches[0].matches(':disabled') || matches[0].closest('optgroup[disabled]')) return;
+    const value = matches[0].value;
+    if (/^choice\d+$/.test(value) && options.filter(o => o.value === value).length === 1) return value;
+}
+
 /** Write through the control's input pipeline, including AngularJS debounce. */
 export function angularController(element: Element, name: string): any {
     return (pageWindow as any).angular?.element(element).controller(name);

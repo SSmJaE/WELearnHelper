@@ -1,7 +1,7 @@
 import type { Answer } from './main';
 import type { CourseReference } from './automation';
 import { angularController, ANSWER_OVERLAYS } from './controls';
-import { ordinaryReference, referenceRoute } from './reference-contract';
+import { ordinaryQuestion, ordinaryReference, referenceRoute } from './reference-contract';
 
 const material = 'et-material,et-passage,.material,.passage,.reading-text,[data-itemtype="material"],[data-itemtype="passage"]';
 const materialScope = 'et-item,et-tab,.question,.normal_choice,article,section,[data-controltype="group"],itemBody,.pattern';
@@ -56,13 +56,14 @@ function sharedText(control: Element) {
     }
 }
 
-function etChoice(element: Element, source: Element) {
+function etChoice(element: Element, source: Element, query: boolean) {
     const rows = (selector: string) => Array.from(element.querySelectorAll(selector))
         .filter(node => node.closest('et-choice') === element && !node.closest(ANSWER_OVERLAYS));
     let nodes = rows('li');
     if (!nodes.length) nodes = rows('.wrapper > span');
     if (nodes.some(node => node.parentElement !== nodes[0].parentElement || node.querySelector(fields) || node.matches(excluded))) return;
     const options = nodes.map(node => staticText(node));
+    if (query) return { options, answer: '' };
     const controller = angularController(element, 'etChoice');
     let positions: number[];
     if (controller) {
@@ -82,12 +83,14 @@ function etChoice(element: Element, source: Element) {
     return { options, answer: positions.sort((a, b) => a - b).join(',') };
 }
 
-function etSelect(element: Element, source: Element) {
+function etSelect(element: Element, source: Element, query: boolean) {
     const selects = element.querySelectorAll('select');
     if (selects.length !== 1 || selects[0].multiple) return;
     const nodes = Array.from(selects[0].options).filter(o => o.value !== '' && o.value !== '?');
     const values = nodes.map(o => o.value);
     if (nodes.some(o => o.disabled || !/^choice\d+$/.test(o.value)) || new Set(values).size !== values.length) return;
+    const options = nodes.map(o => normalize(o.label));
+    if (query) return { options, answer: '' };
     const controller = angularController(element, 'etSelect');
     const raw = controller ? controller.key : source.getAttribute('key');
     if (typeof raw !== 'string' && typeof raw !== 'number') return;
@@ -95,7 +98,6 @@ function etSelect(element: Element, source: Element) {
     if (!/^(?:choice)?\d+$/.test(key)) return;
     const index = values.indexOf(key.startsWith('choice') ? key : 'choice' + key);
     if (index < 0) return;
-    const options = nodes.map(o => normalize(o.label));
     if (!controller && source !== element) {
         const original = Array.from(source.querySelectorAll('option')).filter(o => o.value !== '' && o.value !== '?');
         if (original.length !== nodes.length || new Set(original.map(o => o.value)).size !== nodes.length
@@ -104,11 +106,11 @@ function etSelect(element: Element, source: Element) {
     return { options, answer: String(index + 1) };
 }
 
-function nativeParts(a: Answer, kind: string) {
+function nativeParts(a: Answer, kind: string, query = false) {
     const element = a.element;
     if (kind === 'MANIFEST') {
         const interaction: Element = a.manifestInteraction;
-        if (!interaction || !a.text?.trim()) return;
+        if (!interaction || (!query && !a.text?.trim())) return;
         const root = (interaction.closest('.question') || interaction).cloneNode(true) as Element;
         if (a.type !== 'blank') {
             const targets = root.querySelectorAll('[responseIdentifier]');
@@ -123,6 +125,7 @@ function nativeParts(a: Answer, kind: string) {
         // The manifest lists identifiers in declaration order. The rendered
         // radio/checkbox order can differ, even with a fully valid binding.
         const options = [...entries].sort((a, b) => a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1).map(o => o.text);
+        if (query) return { ...parts, options };
         const selected = a.type === 'manifest-multiple' ? a.text.split('、') : [a.text];
         return { ...parts, options, answer: options.filter(o => selected.includes(o)).join('、') };
     }
@@ -130,11 +133,11 @@ function nativeParts(a: Answer, kind: string) {
     let parts: { options?: string[]; answer: string } | undefined;
     if (kind === 'ET') {
         const source: Element = a.etSource || element;
-        if (a.type === 'et-choice') parts = etChoice(element, source);
-        else if (a.type === 'et-select') parts = etSelect(element, source);
+        if (a.type === 'et-choice') parts = etChoice(element, source, query);
+        else if (a.type === 'et-select') parts = etSelect(element, source, query);
         else if (a.type === 'et-blank' || a.type === 'et-tof') {
-            if (!a.text?.trim() || a.needsAnswer || element.closest('et-choice,[notscored],[noprogress]')) return;
-            parts = { answer: a.text.trim() };
+            if ((!query && (!a.text?.trim() || a.needsAnswer)) || element.closest('et-choice,[notscored],[noprogress]')) return;
+            parts = { answer: query ? '' : a.text.trim() };
         }
     } else if (kind === 'DATA_SOLUTION') {
         if (a.type === 'choice') {
@@ -154,14 +157,32 @@ function nativeParts(a: Answer, kind: string) {
     if (context) return { ...parts, context, context_text: sharedText(control) };
 }
 
+function eligible(a: Answer) {
+    return !a.unsupported && !a.answerSource && !a.unified && a.element?.closest && !a.element.closest(ANSWER_OVERLAYS
+        + ',.self_assessment,et-checking,[contenteditable],[data-controltype="writing"],[data-controltype="test"],.exam,.quiz,'
+        + '.assessment,.test,.paper,[data-testid],[data-test-id],[data-exam-id],[data-sheet-id],[data-user-id],[data-student-id]');
+}
+
+export function lookupQuestion(a: Answer, page: string) {
+    const kind = a.type.startsWith('et-') ? 'ET' : a.manifestInteraction ? 'MANIFEST' : 'DATA_SOLUTION';
+    if (!eligible(a)) return;
+    let courseUrl: string;
+    try { courseUrl = referenceRoute(page); } catch { return; }
+    const parts = nativeParts(a, kind, true);
+    if (!parts) return;
+    const { answer: _unused, ...content } = parts;
+    const id = a.element.id || a.type + ':' + a.index;
+    const q = ordinaryQuestion(kind, { id, type: a.type, courseUrl, ...content });
+    // The frame bridge verifies the exact live page before the server normalizes it.
+    if (q) return { ...q, courseUrl: page };
+}
+
 export function courseReferences(answers: Answer[], kind: string, page: string): CourseReference[] {
     let courseUrl: string;
     try { courseUrl = referenceRoute(page); } catch { return []; }
     const records: CourseReference[] = [];
     for (const a of answers) {
-        if (a.unsupported || a.answerSource || !a.element || a.element.closest(ANSWER_OVERLAYS
-            + ',.self_assessment,et-checking,[contenteditable],[data-controltype="writing"],[data-controltype="test"],.exam,.quiz,'
-            + '.assessment,.test,.paper,[data-testid],[data-test-id],[data-exam-id],[data-sheet-id],[data-user-id],[data-student-id]')) continue;
+        if (!eligible(a)) continue;
         const parts = nativeParts(a, kind);
         if (!parts) continue;
         const { answer, ...content } = parts;

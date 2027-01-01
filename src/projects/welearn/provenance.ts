@@ -38,6 +38,12 @@ export function captureProvenance(doc: Document | undefined, href: string): Page
 let hostContext: { page: string; value: PageProvenance } | undefined;
 /** Called only after course-runner verifies parent Window, exact origin and current frame URL. */
 export function receiveHostProvenance(page: string, value: PageProvenance) { hostContext = { page, value }; }
+/** Only explicit course coordinates from the parent bound to this exact frame URL. */
+export function hostCoordinates(page: string) {
+    if (hostContext?.page !== page || !Array.isArray(hostContext.value.evidence)) return [];
+    return hostContext.value.evidence.filter(e => e && ['course_id','sco_id'].includes(e.field)
+        && ['url','hash','hidden','attribute'].includes(e.method) && validId(e.value));
+}
 export function currentProvenance(): PageProvenance {
     const page = typeof location === 'undefined' ? '' : location.href;
     const own = captureProvenance(typeof document === 'undefined' ? undefined : document, page);

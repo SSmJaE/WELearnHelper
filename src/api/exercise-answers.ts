@@ -2,7 +2,7 @@ import request from '@utils/polyfill/request';
 import { writingBody } from '@utils/setting/writing';
 import { answerPermission } from '@utils/setting/answer-permissions';
 import type { AnswerProvider, CourseReference, ExerciseQuestion } from '../projects/welearn/exercise/automation';
-import { ordinaryReference } from '../projects/welearn/exercise/reference-contract';
+import { ordinaryReference, referenceRoute } from '../projects/welearn/exercise/reference-contract';
 export { referenceRoute } from '../projects/welearn/exercise/reference-contract';
 import { currentProvenance } from '../projects/welearn/provenance';
 import type { IQuestionWithAnswer } from './welearn';
@@ -117,6 +117,17 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
 }
 // Each frame run owns one signal. Never carry a refusal over to another page or a new run.
 const deniedRuns = new WeakSet<AbortSignal>();
+function wireQuestion(question: ExerciseQuestion) {
+    const provenance = question.provenance || currentProvenance();
+    // The frame has already checked the exact live URL. Only send the publisher's content route.
+    if (question.courseUrl?.startsWith('https://centercourseware.sflep.com/')
+        && ['et-choice','et-select','et-blank','et-tof','choice','blank','manifest-choice','manifest-multiple'].includes(question.type)) {
+        const courseUrl = referenceRoute(question.courseUrl);
+        return { ...question, courseUrl, provenance: {version:1, page_url:courseUrl,
+            host_url:provenance.host_url, evidence:provenance.evidence} };
+    }
+    return { ...question, provenance };
+}
 type ObservedProvider = ((question: ExerciseQuestion, signal?: AbortSignal, progress?: (phase: 'querying' | 'queued' | 'generating') => void,
     completed?: (job: AnswerJob) => void) => Promise<string | undefined>) & Pick<AnswerProvider, 'collect'>;
 export const backendAnswerProvider: ObservedProvider = async (question, signal, progress, completed) => {
@@ -125,7 +136,7 @@ export const backendAnswerProvider: ObservedProvider = async (question, signal, 
     try {
         progress?.('querying');
         const job = await awaitAnswer('/v2/answer/', {
-            question: { ...question, provenance: question.provenance || currentProvenance() }, allow_ai: true,
+            question: wireQuestion(question), allow_ai: true,
             ...(['open', 'et-textarea', 'adl-fillinglong'].includes(question.type) && await writingBody(question.type)),
         }, signal, progress);
         if (!signal?.aborted) completed?.(job);
@@ -136,15 +147,41 @@ export const backendAnswerProvider: ObservedProvider = async (question, signal, 
         throw error;
     }
 };
+// In-memory, per host tab. Never keep questions, answers or an installation ID in the cache.
+const confirmed = new Map<string, number>();
+const sending = new Map<string, Promise<void>>();
+async function sendReferences(records: CourseReference[], key?: string) {
+    const response = await request.post('/collect/', { body: { course_references: records } });
+    const result = await response.json() as { status: boolean; data?: { collected?: number }; error?: { message: string } };
+    if (!result.status) throw new Error(result.error?.message || 'Course reference collection failed');
+    if (key && result.data?.collected === records.length) {
+        if (confirmed.size >= 128) confirmed.delete(confirmed.keys().next().value!);
+        confirmed.set(key, Date.now() + 300000);
+    }
+}
 backendAnswerProvider.collect = async (references, signal) => {
     check(signal);
     if (!Array.isArray(references) || references.length > 100) throw new Error('Invalid course reference batch');
     const records = references.map(ordinaryReference).filter((r): r is CourseReference => !!r);
     if (!records.length) return;
-    const response = await request.post('/collect/', { body: { course_references: records } });
-    const result = await response.json() as { status: boolean; error?: { message: string } };
+    let key: string | undefined;
+    try {
+        const bytes = new TextEncoder().encode(JSON.stringify(records));
+        key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), x=>x.toString(16).padStart(2,'0')).join('');
+    } catch { /* Without Web Crypto, keep collecting without local suppression. */ }
     check(signal);
-    if (!result.status) throw new Error(result.error?.message || 'Course reference collection failed');
+    if (!key) return sendReferences(records);
+    const now = Date.now();
+    for (const [hash, until] of confirmed) if (until <= now) confirmed.delete(hash);
+    if (confirmed.has(key)) return;
+    let pending = sending.get(key);
+    if (!pending) {
+        const hash = key;
+        pending = sendReferences(records, hash).finally(()=>{ sending.delete(hash); });
+        sending.set(key, pending);
+    }
+    await pending;
+    check(signal);
 };
 
 export async function backendBankAnswer(questionKey: string, signal?: AbortSignal, row?: IQuestionWithAnswer, progress?: AnswerProgress) {

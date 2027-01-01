@@ -1,6 +1,8 @@
 import request from '@utils/polyfill/request';
 import metadata from '@/metadata.json';
 import type { Answer } from '@src/projects/welearn/exercise/main';
+import { hostCoordinates } from '@src/projects/welearn/provenance';
+import { angularController, selectValue } from '@src/projects/welearn/exercise/controls';
 import { isManifestCourse, readManifestResource } from '@src/projects/welearn/exercise/manifest/resource';
 import { collectNativeComponents, diffStructure, exportStructure, hasUnknownComponent, runtimeReferences, sanitizeEtXml, serializeCourse } from './unified-capture';
 import { practiceEvents } from './unified-events';
@@ -53,16 +55,23 @@ export async function currentContext(href = location.href) {
     requireState(lessons.has(url.origin) && !url.username && !url.password);
     const [fragment, query] = url.hash.slice(1).split('?');
     const params = new URLSearchParams(query);
-    const pick = (names:string[]) => {
+    const parent = hostCoordinates(href);
+    const pick = (names:string[], field?:string) => {
         const values = new Set([...url.searchParams, ...params].filter(([k])=>names.includes(k.toLowerCase())).map(([,v])=>id(v)));
-        return values.size === 1 ? Array.from(values)[0] : '';
+        for (const item of parent) if (item.field===field) values.add(id(item.value));
+        requireState(values.size <= 1 && !values.has(''));
+        return values.values().next().value || '';
     };
     requireState(!/\/(?:test|exam|schooltest|assessment)(?:\/|\.|$)/i.test(url.pathname + '/' + fragment));
     requireState(![...url.searchParams.keys(), ...params.keys()].some(k=>/^(?:testid|sttid|schooltestid|sheetid)$/i.test(k)));
     const folder = url.pathname.split('/')[1];
-    const course = pick(['cid','courseid']) || id(folder) || (folder ? await digest(JSON.stringify([url.hostname,folder])) : '');
-    const node = pick(['scoid','sco']);
-    const page = await digest(JSON.stringify([url.hostname,url.pathname,fragment,pick(['page']),pick(['itemid']),pick(['unit']),pick(['lesson'])]));
+    const course = pick(['cid','courseid'],'course_id') || (folder ? 'folder.' + await digest(JSON.stringify([url.hostname,folder])) : '');
+    const node = pick(['scoid','sco'],'sco_id');
+    const address = [url.hostname,url.pathname,fragment,pick(['page']),pick(['itemid']),pick(['unit']),pick(['lesson'])];
+    // Some readers render an entire book at web.html and select the resource by courseurl.
+    const resource = pick(['courseurl']);
+    if (resource) address.push(resource);
+    const page = await digest(JSON.stringify(address));
     return {scene:'practice',phase:'page',course,node,page,paper:'',part:''};
 }
 
@@ -236,11 +245,16 @@ class ChangedPage extends Error {
     constructor() { super('Course questions changed during resource loading') }
 }
 
-function mapFields(session: NonNullable<Awaited<ReturnType<typeof discoverUnifiedPage>>>) {
+type Session = NonNullable<Awaited<ReturnType<typeof discoverUnifiedPage>>>;
+export type PracticeOverlay = (kind: string, answers: Answer[]) => void;
+
+function mapFields(session: Session, partial = false) {
     const { fields, values, guard, parsed, manifest, report }=session;
     const answers: BoundAnswer[]=[];
     const modes=new Set<BridgeKind>();
     for(const question of parsed.questions) for(const slot of question.slots) {
+        // A multi-slot task is indivisible. Do not silently turn one gap into a new question.
+        if (partial && question.slots.some(s=>s.status!=='reference' || !s.answer.length)) continue;
         const i=fields.findIndex(field=>field.control===slot.control);
         const field=fields[i], el=field.element, expected=slot.answer;
         if(slot.status!=='reference'||!expected.length||expected.some(v=>!v.trim())) return;
@@ -252,7 +266,11 @@ function mapFields(session: NonNullable<Awaited<ReturnType<typeof discoverUnifie
         if(field.kind.startsWith('et-')){
             type=field.kind;
             mode='ET';
-            if(type==='et-choice'||type==='et-sort'||type==='et-select'){
+            if(type==='et-select'){
+                const value=expected.length===1 && selectValue(el,expected[0]);
+                if(!value)return;
+                text=value;
+            }else if(type==='et-choice'||type==='et-sort'){
                 if(!valid) return;
                 text=positions.map(n=>String(n+1)).join(',');
             }else if(type==='et-tof'){
@@ -284,11 +302,17 @@ function mapFields(session: NonNullable<Awaited<ReturnType<typeof discoverUnifie
         const readyToWrite=()=>{
             assertCurrent();
             if(unchangedValue(field)!==values[i])return false;
+            if(type==='et-choice'||type==='et-tof'){
+                const selected=angularController(el,type==='et-choice'?'etChoice':'etTof')?.value;
+                if(Array.isArray(selected) ? selected.length>0 : selected!=null && selected!=='')return false;
+            }
+            if(type==='et-select' && selectValue(el,expected[0])!==text)return false;
             const controls=el.matches('input,textarea,select')?field.elements:Array.from(el.querySelectorAll<HTMLElement>('input,textarea,select,[contenteditable]'));
             if(el.querySelector('[data-choiced]'))return false;
             return controls.every(control=>{
                 if(control.matches('input[type="radio"],input[type="checkbox"]'))return !(control as HTMLInputElement).checked;
                 if(control.matches('input[type="hidden"]'))return true;
+                if(type==='et-select' && control.matches('select') && (control as HTMLSelectElement).value==='?')return true;
                 return !(control as HTMLInputElement).value && !(control.isContentEditable && control.textContent?.trim());
             });
         };
@@ -306,19 +330,51 @@ function mapFields(session: NonNullable<Awaited<ReturnType<typeof discoverUnifie
         answers.push({...extras,unified:true,text,type,element,index:answers.length+1,assertCurrent,readyToWrite,verify,
             control:slot.control,manifestContext:question.prompt, onOutcome:report});
     }
-    if(!answers.length||answers.length!==fields.length||modes.size!==1)return;
+    if(!answers.length||(!partial && answers.length!==fields.length)||modes.size!==1)return;
     return {kind:[...modes][0],answers};
+}
+
+function partialOverlay(session: Session): PracticeOverlay | undefined {
+    const {parsed, fields, guard, report}=session;
+    const slots=parsed.questions.flatMap(q=>q.slots);
+    if (parsed.issues.length || slots.length!==fields.length) return;
+    const rejected=new Set(parsed.questions.filter(q=>q.slots.some(s=>s.status==='conflict'||s.status==='blocked'))
+        .flatMap(q=>q.slots.map(s=>s.control)));
+    const mapped=mapFields(session,true);
+    if (!mapped && !rejected.size) return;
+    return (kind, rows) => {
+        guard();
+        for (const row of rows) {
+            if (row.type==='et-reference' || row.unsupported) continue;
+            const field=fields.find(f=>f.elements.includes(row.element) ||
+                (row.type==='choice' && f.element.contains(row.element)));
+            if (!field) continue;
+            if (rejected.has(field.control)) {
+                // A disagreement must not fall through to local fill or a fresh AI request.
+                Object.assign(row,{text:'',unsupported:true,unified:true,control:field.control,
+                    readyToWrite:()=>false,verify:()=>'unbound',onOutcome:report});
+                continue;
+            }
+            if (row.text?.trim() || mapped?.kind!==kind) continue;
+            const match=mapped.answers.find(a=>a.control===field.control && a.type===row.type);
+            if (match) Object.assign(row,match,{index:row.index,needsAnswer:false});
+        }
+    };
 }
 
 // The caller keeps the existing display switch, fill pipeline, readback, and
 // continuous-page loop. No bridge failure can trigger a second write.
-export async function readUnifiedExercise(signal?:AbortSignal) {
+export async function readUnifiedExercise(signal?:AbortSignal, onPartial?:(apply:PracticeOverlay)=>void) {
     if(!UNIFIED_BUILD_ENABLED)return;
     const href=location.href;
     try {
         const session=await discoverUnifiedPage(document,signal);
         if(!session || session.parsed.mode!=='active')return;
         const mapped=mapFields(session);
+        if (!mapped && onPartial) {
+            const overlay=partialOverlay(session);
+            if (overlay) onPartial(overlay);
+        }
         if(!mapped && !session.parsed.issues.length && session.parsed.questions.length &&
            session.parsed.questions.every(q=>q.slots.every(s=>s.answer.length)))
             await session.sample('unbound').catch(()=>undefined);

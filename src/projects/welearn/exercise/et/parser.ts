@@ -132,7 +132,7 @@ function parseRenderedEt(): Answer[] | null {
             }
         }
         if (tag === 'et-blank') text = String(controller.key?.[0] || '');
-        else if (tag === 'et-select') text = String(controller.key || '');
+        else if (tag === 'et-select') text = String(controller.key ?? '');
         else if (tag === 'et-tof') text = String(controller.key?.[0] || '');
         else if (tag === 'et-choice' || tag === 'et-sort') text = (controller.key || []).map((n: number) => n + 1).join(',');
         else if (tag === 'et-matching') text = (controller.keys || []).flatMap((values: number[], a: number) => values.map(b => `${a + 1}-${b + 1}`)).join(',');

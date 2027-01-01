@@ -40,10 +40,14 @@ function validQuestion(question: any, page: string): question is ExerciseQuestio
     return !!question && question.courseUrl === page
         && typeof question.id === 'string' && question.id.length > 0 && question.id.length <= 1000
         && typeof question.type === 'string' && question.type.length > 0 && question.type.length <= 100
-        && typeof question.context === 'string' && question.context.length <= 24000;
+        && typeof question.context === 'string' && question.context.length <= 24000
+        && (question.context_text === undefined || typeof question.context_text === 'string' && question.context_text.length <= 24000)
+        && (question.options === undefined || Array.isArray(question.options) && question.options.length <= 100
+            && question.options.every((v: unknown) => typeof v === 'string' && v.length <= 2000));
 }
 function questionKey(question: ExerciseQuestion): string {
-    return JSON.stringify([question.courseUrl, question.id, question.type, question.context]);
+    return JSON.stringify([question.courseUrl, question.id, question.type, question.context,
+        question.context_text, question.options]);
 }
 function validAnswerRequest(value: any): value is CourseAnswerRequest {
     return !!value && typeof value.id === 'string' && value.id.length > 0 && value.id.length <= 100
