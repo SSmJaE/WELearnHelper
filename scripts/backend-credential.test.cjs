@@ -1,6 +1,21 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
 const compile=file=>ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 const policy={};vm.runInNewContext(compile('src/api/backend-policy.ts'),{exports:policy,URL,Error,crypto:require('node:crypto').webcrypto});
+test('request helpers work without string compilation, including explicit methods', async () => {
+ const exports={};
+ vm.runInNewContext(compile('src/utils/polyfill/request/index.ts'), {
+  exports, require: id => {
+   assert.equal(id,'./implement');
+   return {default: async (url, options) => [url, options.method, options.body]};
+  },
+ }, {contextCodeGeneration:{strings:false,wasm:false}});
+ const request=exports.default;
+ assert.deepEqual(await request('/a'),['/a','GET',undefined]);
+ assert.deepEqual(await request('/b',{method:'PATCH'}),['/b','PATCH',undefined]);
+ for(const method of ['get','post','delete','put','patch','head','options']) {
+  assert.deepEqual(await request[method]('/c',{method:'HEAD',body:'sample'}),['/c',method.toUpperCase(),'sample']);
+ }
+});
 const token='wh_'+'A'.repeat(43),api='https://bank.example.test/api';
 test('local build targets the managed staging API without reading or embedding a development credential',()=>{
  const script=fs.readFileSync(path.join(__dirname,'Build-Local.ps1'),'utf8');
