@@ -9,7 +9,7 @@ import react from "@vitejs/plugin-react";
 import metadata from "../metadata.json";
 import { commonConfig } from "./vite.common";
 import visualizer from "rollup-plugin-visualizer";
-import { backendDefines, apiHostname, backendMetadataPlugin } from './backend';
+import { backendDefines, apiHostname, apiServer, backendMetadataPlugin } from './backend';
 
 dotenv.config(); // load env vars from .env
 
@@ -17,7 +17,8 @@ dotenv.config(); // load env vars from .env
 
 const project = metadata.projects[process.env.COMPILE_PLATFORM as "welearn" | "tsinghua"];
 const moduleTrust = process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn'
-    ? createRequire(import.meta.url)(resolve(__dirname, '../scripts/telemetry-module.cjs')).trust(process.env.WELEARN_TELEMETRY_PUBLIC_KEY)
+    ? createRequire(import.meta.url)(resolve(__dirname, '../scripts/telemetry-module.cjs'))
+        .buildTrust(apiServer, process.env.WELEARN_TELEMETRY_PUBLIC_KEY)
     : '';
 
 // https://vitejs.dev/config/

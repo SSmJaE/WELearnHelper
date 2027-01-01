@@ -37,7 +37,15 @@ function trust(publicKey) {
     return 'ed25519:' + publicKey;
 }
 
-module.exports = { pack, source, trust };
+function buildTrust(api, configured) {
+    // Local tests and independently hosted gateways can supply their own key.
+    if (new URL(api).origin !== new URL(require('../metadata.json').apiServer).origin) return trust(configured);
+    const pin = readFileSync(resolve(__dirname, 'telemetry-public-key.txt'), 'ascii').trim();
+    if (!pin || (configured && configured !== pin)) throw Error('Telemetry public key missing or mismatch');
+    return trust(pin);
+}
+
+module.exports = { pack, source, trust, buildTrust };
 if (require.main === module) {
     const [, , mode, revision, file] = process.argv;
     if (!file || !['--fixed', '--sign'].includes(mode) || (mode === '--sign' && process.stdin.isTTY))

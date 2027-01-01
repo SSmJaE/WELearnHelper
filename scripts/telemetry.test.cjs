@@ -497,6 +497,16 @@ test('rotating identity bucket and feature filter agree with server; policy reje
 
 const bundler = require('./telemetry-module.cjs');
 const { generateKeyPairSync } = require('node:crypto');
+test('official builds pin the reviewed public key even without CI and reject a different key', () => {
+    const pin=fs.readFileSync(path.join(__dirname,'telemetry-public-key.txt'),'ascii').trim();
+    const other=generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'der'}).toString('base64');
+    assert.notEqual(pin,other);
+    assert.equal(bundler.buildTrust(metadata.apiServer, undefined),'ed25519:'+pin);
+    assert.equal(bundler.buildTrust(metadata.apiServer, pin),'ed25519:'+pin);
+    assert.throws(()=>bundler.buildTrust(metadata.apiServer,other),/mismatch/);
+    assert.equal(bundler.buildTrust('http://localhost/api',other),'ed25519:'+other);
+    assert.match(bundler.buildTrust('http://127.0.0.1/api',''),/^sha256:/);
+});
 function moduleLab(fixed = false) {
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
     const key = fixed ? '' : publicKey.export({type:'spki',format:'der'}).toString('base64');

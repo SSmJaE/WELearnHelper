@@ -72,6 +72,9 @@ def validate(dest, project, key):
         for marker in (b"welearn.module.v1:", b"/telemetry/module?revision="):
             check((marker in payload) == dynamic, f"unexpected module delivery in {delivery.name}")
         if dynamic:
+            pin = (ROOT / "scripts/telemetry-public-key.txt").read_bytes().strip()
+            check(re.fullmatch(rb"[A-Za-z0-9+/]{59}=", pin) and payload.count(b"ed25519:" + pin) == 1,
+                  "missing or mismatched telemetry verification key")
             check(b"await import(" in payload and b"function queueEvents(" not in payload,
                   "expected native module loading and a separate event queue")
             check(b"extends Function" not in payload and b"new Function(" not in payload,
