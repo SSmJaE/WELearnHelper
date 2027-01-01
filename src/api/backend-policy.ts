@@ -15,7 +15,11 @@ export function isBackendRequest(url: string, address: string, platform: string)
     return target.origin === base.origin && !target.username && !target.password && target.pathname.startsWith(prefix);
 }
 export function isFeedbackPost(route: string, method: string) {
-    return method === 'POST' && (route === '/v2/feedback/' || route === '/v2/feedback');
+    return method === 'POST' && /^\/v2\/feedback(?:\/thread)?\/?$/.test(route);
+}
+
+export function isPracticePost(route: string, method: string) {
+    return method === 'POST' && /^\/v2\/unified\/(?:plan|parse|sample|page|result)\/?$/.test(route);
 }
 
 // Installation quota only. Do not link this value to analytics, accounts or hardware.
@@ -39,7 +43,7 @@ export async function quotaHeaders(
     const stable = feedback || (method === 'GET' && route === '/v2/ai/quota') ||
         (method === 'POST' && /^\/v2\/(bank\/)?answer\/$/.test(route)) ||
         (method === 'GET' && /^\/v2\/ai\/jobs\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(route));
-    if (!stable && (method !== 'POST' || !/^\/(version|catalog|query|collect)\/$/.test(route))) return {};
+    if (!stable && !isPracticePost(route, method) && (method !== 'POST' || !/^\/(version|catalog|query|collect)\/$/.test(route))) return {};
     if (!secureBackend(address)) {
         if (feedback) throw new Error('反馈尚未确认保存，请保留内容后重试');
         return {};

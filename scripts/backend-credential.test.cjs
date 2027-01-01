@@ -1,6 +1,21 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
 const compile=file=>ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 const policy={};vm.runInNewContext(compile('src/api/backend-policy.ts'),{exports:policy,URL,Error,crypto:require('node:crypto').webcrypto});
+test('request helpers work without string compilation, including explicit methods', async () => {
+ const exports={};
+ vm.runInNewContext(compile('src/utils/polyfill/request/index.ts'), {
+  exports, require: id => {
+   assert.equal(id,'./implement');
+   return {default: async (url, options) => [url, options.method, options.body]};
+  },
+ }, {contextCodeGeneration:{strings:false,wasm:false}});
+ const request=exports.default;
+ assert.deepEqual(await request('/a'),['/a','GET',undefined]);
+ assert.deepEqual(await request('/b',{method:'PATCH'}),['/b','PATCH',undefined]);
+ for(const method of ['get','post','delete','put','patch','head','options']) {
+  assert.deepEqual(await request[method]('/c',{method:'HEAD',body:'sample'}),['/c',method.toUpperCase(),'sample']);
+ }
+});
 const token='wh_'+'A'.repeat(43),api='https://bank.example.test/api';
 test('local build targets the managed staging API without reading or embedding a development credential',()=>{
  const script=fs.readFileSync(path.join(__dirname,'Build-Local.ps1'),'utf8');
@@ -55,6 +70,11 @@ test('userscript saves secrets separately from logged settings, never returns th
  await exports.saveBackendCredential(token);assert.equal(values['backendToken:'+api],token);assert.equal(values.userSettings,undefined);
  assert.equal(await exports.hasBackendCredential(),true);assert.equal((await exports.backendCredentialHeaders('https://elsewhere.test/')).Authorization,undefined);
  assert.equal((await exports.backendCredentialHeaders('/query/')).Authorization,'Bearer '+token);
+ for(const stage of ['plan','parse','sample','result']){
+  const headers=await exports.backendCredentialHeaders('/v2/unified/'+stage+'/','POST');
+  assert.equal(headers.Authorization,undefined);
+  assert.match(headers['X-WELearn-Install'],/^[a-f0-9-]{36}$/);
+ }
  await exports.saveBackendCredential('');assert.equal(await exports.hasBackendCredential(),false);
  const one=await exports.backendCredentialHeaders('/catalog/','POST');
  const two=await exports.backendCredentialHeaders('/query/','POST');
@@ -73,6 +93,7 @@ test('extension background keeps secrets out of page messages and rejects manage
  await send('https://elsewhere.test/');assert.equal(calls[1].init.headers.get('Authorization'),null);
  assert.equal((await send(api+'/welearn/v2/admin/overview')).payload.ok,false);assert.equal(calls.length,2);
  assert.equal((await send(api+'/welearn/query/',{id:'foreign'})).payload.ok,false);assert.equal(calls.length,2);
+ await send(api+'/welearn/v2/unified/parse/');assert.equal(calls[2].init.headers.get('Authorization'),null);
 });
 test('installation quota is shared only on anonymous operations and rotates without sending a seed',async()=>{
  const storage=new Map(),read=async k=>storage.get(k),write=async(k,v)=>storage.set(k,v);

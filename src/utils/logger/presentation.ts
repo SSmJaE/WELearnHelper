@@ -96,10 +96,12 @@ export function presentation(content: IQuestionContent, course?: string, previou
 
 /** Use fixed display strings only. Upstream messages may contain private details. */
 export function answerNotice(message: string, status?: number) {
+    // Keep only a known reset hint. Legacy services and configurable quota windows may omit it.
+    const resetHint = message.endsWith('。北京时间早上 8 点重置。') ? '北京时间早上 8 点重置。' : '';
     if (message.startsWith('你今天的 AI 补答次数已用完') || message === '今日免费 AI 补答额度已用完')
-        return '你今天的 AI 补答次数已用完。';
+        return '你今天的 AI 补答次数已用完。' + resetHint;
     if (message.startsWith('全站今天的 AI 补答次数已用完') || message === 'Daily AI request budget reached')
-        return '全站今天的 AI 补答次数已用完。';
+        return '全站今天的 AI 补答次数已用完。' + resetHint;
     if (message === 'AI 补答暂时关闭。' || message === 'AI generation paused') return 'AI 补答暂时关闭。';
     if (status === 429 || message === 'AI queue full' || message === 'Request rate exceeded') return 'AI 补答繁忙，请稍后再试。';
     if (status === 401 || status === 403 || message.includes('题库访问')) return 'AI 补答暂不可用，请检查题库访问设置。';

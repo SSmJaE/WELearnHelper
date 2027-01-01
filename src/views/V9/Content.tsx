@@ -166,6 +166,7 @@ export function ContentPreview(props:Props&{view:'welcome'|'about'}) {
         quit={<button className="icon" tabIndex={-1}><Icon name="close"/></button>}>
         <div className="colophon">
             <button tabIndex={-1}><Icon name="feedback" size={15}/>反馈助手问题</button>
+            <button tabIndex={-1}><Icon name="book" size={15}/>我的反馈</button>
             <button tabIndex={-1}><Icon name="arrow" size={15}/>导出排查信息</button>
         </div>
     </About>;

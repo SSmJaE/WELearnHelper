@@ -14,6 +14,7 @@ export async function solveManifest(answers: Answer[], signal?: AbortSignal) {
     for (const answer of answers) {
         await sleep(store.userSettings.solveInterval);
         if (signal?.aborted) throw new Error('Exercise run cancelled');
+        if (answer.unified && !answer.readyToWrite()) { answer.changed = true; unresolved.push(answer); continue; }
         if (answer.unsupported || !answer.assertCurrent || !answer.text?.trim() || openMarker(answer.text)) {
             unresolved.push(answer); continue;
         }

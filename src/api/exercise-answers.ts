@@ -2,7 +2,7 @@ import request from '@utils/polyfill/request';
 import { writingBody } from '@utils/setting/writing';
 import { answerPermission } from '@utils/setting/answer-permissions';
 import type { AnswerProvider, CourseReference, ExerciseQuestion } from '../projects/welearn/exercise/automation';
-import { ordinaryReference } from '../projects/welearn/exercise/reference-contract';
+import { ordinaryReference, referenceRoute } from '../projects/welearn/exercise/reference-contract';
 export { referenceRoute } from '../projects/welearn/exercise/reference-contract';
 import { currentProvenance } from '../projects/welearn/provenance';
 import type { IQuestionWithAnswer } from './welearn';
@@ -33,11 +33,13 @@ function problem(error: unknown): Result<'supplement'> {
     if (e?.message === '无法连接后端服务' || e?.message === '扩展后端请求失败') return 'network';
     return 'error';
 }
-async function awaitAnswer(route: string, body: object, signal?: AbortSignal, progress?: AnswerProgress): Promise<AnswerJob> {
+async function awaitAnswer(route: string, body: object, signal?: AbortSignal, progress?: AnswerProgress,
+    scene: 'practice' | 'exam' = route === '/v2/answer/' ? 'practice' : 'exam'): Promise<AnswerJob> {
     check(signal);
     let outcome: Result<'supplement'> | undefined;
     try {
-        const job = await readAnswer(route, body, signal, reason => { outcome = reason; }, progress);
+        const job = await readAnswer(route, body, signal, reason => { outcome = reason; },
+            delivery => record({}, 'delivery', delivery, scene), progress);
         outcome = job.status === 'missing' || (!job.answer?.trim() && !job.answer_id)
             ? 'missing' : job.source === 'ai_candidate' ? 'ai' : 'reference';
         return job;
@@ -46,11 +48,12 @@ async function awaitAnswer(route: string, body: object, signal?: AbortSignal, pr
         outcome = signal?.aborted ? 'cancelled' : outcome ?? problem(error);
         throw error;
     } finally {
-        record({}, 'supplement', outcome ?? 'error');
+        record({}, 'supplement', outcome ?? 'error', scene);
     }
 }
 async function readAnswer(route: string, body: object, signal: AbortSignal | undefined,
-    observe: (result: Result<'supplement'>) => void, progress?: AnswerProgress): Promise<AnswerJob> {
+    observe: (result: Result<'supplement'>) => void, delivered: (kind: Result<'delivery'>) => void,
+    progress?: AnswerProgress): Promise<AnswerJob> {
     const deadline = Date.now() + 50000;
     const result = await request.post(route, { body });
     let envelope = await result.json() as { status: boolean; data: AnswerJob; error?: { message: string } };
@@ -68,7 +71,10 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
         const job = envelope.data;
         const quota = (job as AnswerJob & { quota?: AiQuota }).quota;
         if (!jobId && job.delivery === 'new' && quota) acceptQuota(quota, true);
-        if (!jobId && (job.delivery === 'new' || job.delivery === 'reuse')) delivery = job.delivery;
+        if (!jobId && (job.delivery === 'new' || job.delivery === 'reuse')) {
+            delivery = job.delivery;
+            delivered(delivery);
+        }
         if (jobId && job.id !== jobId) {
             observe('invalid');
             throw new Error('Invalid answer job');
@@ -80,9 +86,12 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
                 observe('invalid');
                 throw new Error('Invalid answer response');
             }
+            if (delivery === 'new' && !job.answer && !job.answer_id && job.status === 'completed')
+                void refreshQuota(false, true);
             return delivery ? { ...job, delivery } : job;
         }
         if (job.status === 'failed') {
+            if (delivery === 'new') void refreshQuota(false, true);
             observe('failed');
             throw new Error(job.error || 'AI answer failed');
         }
@@ -108,6 +117,17 @@ async function readAnswer(route: string, body: object, signal: AbortSignal | und
 }
 // Each frame run owns one signal. Never carry a refusal over to another page or a new run.
 const deniedRuns = new WeakSet<AbortSignal>();
+function wireQuestion(question: ExerciseQuestion) {
+    const provenance = question.provenance || currentProvenance();
+    // The frame has already checked the exact live URL. Only send the publisher's content route.
+    if (question.courseUrl?.startsWith('https://centercourseware.sflep.com/')
+        && ['et-choice','et-select','et-blank','et-tof','choice','blank','manifest-choice','manifest-multiple'].includes(question.type)) {
+        const courseUrl = referenceRoute(question.courseUrl);
+        return { ...question, courseUrl, provenance: {version:1, page_url:courseUrl,
+            host_url:provenance.host_url, evidence:provenance.evidence} };
+    }
+    return { ...question, provenance };
+}
 type ObservedProvider = ((question: ExerciseQuestion, signal?: AbortSignal, progress?: (phase: 'querying' | 'queued' | 'generating') => void,
     completed?: (job: AnswerJob) => void) => Promise<string | undefined>) & Pick<AnswerProvider, 'collect'>;
 export const backendAnswerProvider: ObservedProvider = async (question, signal, progress, completed) => {
@@ -116,7 +136,7 @@ export const backendAnswerProvider: ObservedProvider = async (question, signal, 
     try {
         progress?.('querying');
         const job = await awaitAnswer('/v2/answer/', {
-            question: { ...question, provenance: question.provenance || currentProvenance() }, allow_ai: true,
+            question: wireQuestion(question), allow_ai: true,
             ...(['open', 'et-textarea', 'adl-fillinglong'].includes(question.type) && await writingBody(question.type)),
         }, signal, progress);
         if (!signal?.aborted) completed?.(job);
@@ -127,15 +147,41 @@ export const backendAnswerProvider: ObservedProvider = async (question, signal, 
         throw error;
     }
 };
+// In-memory, per host tab. Never keep questions, answers or an installation ID in the cache.
+const confirmed = new Map<string, number>();
+const sending = new Map<string, Promise<void>>();
+async function sendReferences(records: CourseReference[], key?: string) {
+    const response = await request.post('/collect/', { body: { course_references: records } });
+    const result = await response.json() as { status: boolean; data?: { collected?: number }; error?: { message: string } };
+    if (!result.status) throw new Error(result.error?.message || 'Course reference collection failed');
+    if (key && result.data?.collected === records.length) {
+        if (confirmed.size >= 128) confirmed.delete(confirmed.keys().next().value!);
+        confirmed.set(key, Date.now() + 300000);
+    }
+}
 backendAnswerProvider.collect = async (references, signal) => {
     check(signal);
     if (!Array.isArray(references) || references.length > 100) throw new Error('Invalid course reference batch');
     const records = references.map(ordinaryReference).filter((r): r is CourseReference => !!r);
     if (!records.length) return;
-    const response = await request.post('/collect/', { body: { course_references: records } });
-    const result = await response.json() as { status: boolean; error?: { message: string } };
+    let key: string | undefined;
+    try {
+        const bytes = new TextEncoder().encode(JSON.stringify(records));
+        key = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), x=>x.toString(16).padStart(2,'0')).join('');
+    } catch { /* Without Web Crypto, keep collecting without local suppression. */ }
     check(signal);
-    if (!result.status) throw new Error(result.error?.message || 'Course reference collection failed');
+    if (!key) return sendReferences(records);
+    const now = Date.now();
+    for (const [hash, until] of confirmed) if (until <= now) confirmed.delete(hash);
+    if (confirmed.has(key)) return;
+    let pending = sending.get(key);
+    if (!pending) {
+        const hash = key;
+        pending = sendReferences(records, hash).finally(()=>{ sending.delete(hash); });
+        sending.set(key, pending);
+    }
+    await pending;
+    check(signal);
 };
 
 export async function backendBankAnswer(questionKey: string, signal?: AbortSignal, row?: IQuestionWithAnswer, progress?: AnswerProgress) {
@@ -161,7 +207,7 @@ export async function reviseAnswer(questionKey: string, kind: number | string, e
     check(signal);
     const job = await awaitAnswer('/v2/bank/answer/', {
         question_key: questionKey, allow_ai: true, ...options,
-    }, signal, progress);
+    }, signal, progress, typeof kind === 'number' ? 'exam' : 'practice');
     check(signal);
     if (job.question_key && job.question_key !== questionKey || !job.answer?.trim() || job.source !== 'ai_candidate')
         throw new Error('No new draft');

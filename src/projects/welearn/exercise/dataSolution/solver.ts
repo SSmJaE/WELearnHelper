@@ -38,6 +38,7 @@ export async function solveDataSolution(answers: Answer[], signal?: AbortSignal)
         await sleep(store.userSettings.solveInterval);
         if (signal?.aborted) throw new Error('Exercise run cancelled');
         if (answer.element.closest?.(ANSWER_OVERLAYS)) { unresolved.push(answer); continue; }
+        if (answer.unified && !answer.readyToWrite()) { answer.changed = true; unresolved.push(answer); continue; }
         if (answer.type === 'blank' || answer.type === 'open') {
             if (!answer.text.trim()) { unresolved.push(answer); continue; }
             await writeControl(answer.element, answer.text, signal);

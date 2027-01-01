@@ -174,6 +174,18 @@ test('Part switches invalidate in-flight results and old actions, retaining the 
     await assert.rejects(old.solveThis('ignored'), /变化/);
 });
 
+test('show a supplied quota reset time without assuming it on legacy responses', t => {
+    const { answerNotice } = fixture(t, block(1)).logger;
+    for (const scope of ['你', '全站']) {
+        const headline = scope + '今天的 AI 补答次数已用完';
+        const message = headline + '，未收录答案的题目暂时无法补答。';
+        assert.equal(answerNotice(message + '北京时间早上 8 点重置。'), headline + '。北京时间早上 8 点重置。');
+        assert.equal(answerNotice(message), headline + '。');
+        assert.equal(answerNotice(message + 'PRIVATE'), headline + '。');
+    }
+    assert.equal(answerNotice('AI queue full', 429), 'AI 补答繁忙，请稍后再试。');
+});
+
 test('quota, failed jobs and missing answers remain distinct without exposing upstream details', async t => {
     const f = fixture(t, block(1) + block(2) + block(3), [
         [row(1)], Object.assign(Error('今日免费 AI 补答额度已用完'), { status: 429, aiQuota: true }),
@@ -368,6 +380,7 @@ test('exercise rows expose a short local stem, never editor values or placeholde
         './dataSolution/parser': { parseDataSolution: () => data }, './dataSolution/solver': {},
         './activity': { acquireActivity: () => () => {} }, './automation': { waitForCourseReady: async () => {} },
         '@api/telemetry': f.telemetry, './metrics': { exercisePage: () => ({}) },
+        '@api/unified-practice': { UNIFIED_BUILD_ENABLED: false },
     });
     const controller = new AbortController();
     await main.determineCourseType(f.window.location.href, controller.signal);

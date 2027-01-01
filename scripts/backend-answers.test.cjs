@@ -86,7 +86,7 @@ test('aborted DOM requests do not fall back or run AI', async () => {
 });
 const id = '12345678-1234-1234-1234-123456789abc';
 function provider(responses) {
-    const calls = [], events = [], waits = [], exports = {}, controller = new AbortController();
+    const calls = [], events = [], waits = [], balances = [], exports = {}, controller = new AbortController();
     const send = async (...args) => {
         calls.push(args);
         const next = responses.shift();
@@ -94,9 +94,10 @@ function provider(responses) {
         return { json: async () => next };
     };
     const telemetry = { record(_attempt, feature, result) { events.push([feature, result]); } };
-    vm.runInNewContext(providerSource, { exports, Error, require: id => id === './ai-quota' ? {acceptQuota(){}, refreshQuota(){}} : id === './telemetry' ? telemetry : id.endsWith('/writing') ? { writingBody: async () => ({}) } : id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: { post: send, get: send } }), Date, Promise,
-        setTimeout: (callback, ms) => { waits.push(ms); return setTimeout(callback, 1); }, clearTimeout, URL, URLSearchParams });
-    return { run: exports.backendAnswerProvider, byKey: exports.backendBankAnswer, calls, controller, events, waits };
+    vm.runInNewContext(providerSource, { exports, Error, require: id => id === './ai-quota' ? {acceptQuota(){}, refreshQuota(...args){balances.push(args);}} : id === './telemetry' ? telemetry : id.endsWith('/writing') ? { writingBody: async () => ({}) } : id.endsWith('/reference-contract') ? contract : id.includes('provenance') ? { currentProvenance: () => ({ version: 1, evidence: [] }) } : ({ default: { post: send, get: send } }), Date, Promise,
+        setTimeout: (callback, ms) => { waits.push(ms); return setTimeout(callback, 1); }, clearTimeout, URL, URLSearchParams,
+        crypto: require('node:crypto').webcrypto, TextEncoder });
+    return { run: exports.backendAnswerProvider, byKey: exports.backendBankAnswer, calls, controller, events, waits, balances };
 }
 test('only one terminal observation per supplement, with slower polling on long jobs', async () => {
     const ongoing = {status: true, data: {id, status: 'running'}};
@@ -164,7 +165,7 @@ test('writing sends the parsed prompt only and carries delivery through a poll',
     assert.equal(answer.delivery, 'new');
     assert.deepEqual(Object.keys(f.calls[0][1].body.parsed_choice), ['question_id','question_type','question_text']);
     assert.doesNotMatch(JSON.stringify(f.calls), /private/);
-    assert.deepEqual(f.events, [['supplement','ai']]);
+    assert.deepEqual(f.events, [['delivery','new'],['supplement','ai']]);
 });
 test('automatic collection uses only the course reference and content route, with no AI request',async()=>{
     const f=provider([{status:true,data:{collected:1}}]);
@@ -319,4 +320,68 @@ test('both transports distinguish personal and global quotas and explain how to 
         await assert.rejects(t.requestForExtension('/v2/answer/'),matches);
         await assert.rejects(t.requestForUserscript('/v2/answer/'),matches);
     }
+});
+
+test('re-read balance only for own failed or abstained jobs after polling',async()=>{
+    for(const delivery of ['new','reuse']){
+        for(const status of ['failed','completed']){
+            const f=provider([{status:true,data:{id,status:'queued',delivery}}, {status:true,data:{id,status,answer:null}}]);
+            if (status==='failed') await assert.rejects(f.run({}));
+            else await f.run({});
+            assert.deepEqual(f.events.filter(([op])=>op==='delivery'),[['delivery',delivery]]);
+            assert.deepEqual(f.balances,delivery==='new'?[[false,true]]:[]);
+        }
+    }
+});
+
+test('ordinary course: missing keys preserve the same fields as native references', async () => {
+    const {capture} = require('./export-practice-references.cjs');
+    const html = '<et-item><div class="passage">Two colors.</div>Which is a color?<et-choice id="s"><ol><li>Blue</li><li>Round</li></ol></et-choice></et-item>'
+        + '<et-item>They <et-blank id="g"></et-blank> here.</et-item><et-item>Water is wet.<et-tof id="t"></et-tof></et-item>';
+    const page = 'https://centercourseware.sflep.com/synthetic/unit.html?cid=42&uid=PRIVATE#/lesson?page=3&token=PRIVATE';
+    const yes = await capture({html,page,controllers:{s:{key:[0]},g:{key:['live']},t:{key:['T']}}});
+    const no = await capture({html,page,controllers:{s:{key:[]},g:{key:[]},t:{key:[]}}});
+    assert.equal(yes.questions.length,0);
+    assert.equal(no.bodies.length,0);
+    const expected = yes.bodies.flatMap(b=>b.course_references.map(r=>r.question));
+    assert.equal(expected.length,3);
+    assert.equal(expected[0].context_text,'Two colors.');
+    assert.deepEqual(no.questions,expected);
+    assert.doesNotMatch(JSON.stringify(no.questions),/PRIVATE|uid=|token=/);
+});
+
+test('same-tab collection shares in-flight and confirmed batches only, with a short expiry',async t=>{
+    const accepted={status:true,data:{collected:1}};
+    const f=provider([accepted,accepted,accepted,new Error('offline'),{status:true,data:{collected:0}},accepted,accepted]);
+    const page='https://centercourseware.sflep.com/synthetic/a.html?cid=42';
+    const send=(courseUrl=page,answer='live')=>f.run.collect([{kind:'ET',answer,
+        question:{id:'g',type:'et-blank',context:'They ___ here.',courseUrl}}]);
+    let time=1000;
+    t.mock.method(Date,'now',()=>time);
+    await Promise.all([send(),send(),send()]);
+    await send(page+'&nocache=12');
+    assert.equal(f.calls.length,1);
+    await send(page,'work');
+    await send(page+'&page=2');
+    assert.equal(f.calls.length,3);
+    await assert.rejects(send(page,'stay'),/offline/);
+    await send(page,'stay');
+    await send(page,'stay');
+    await send(page,'stay');
+    assert.equal(f.calls.length,6);
+    time+=300001;
+    await send();
+    assert.equal(f.calls.length,7);
+});
+
+test('an ET select numbered zero is a native key even when displayed last',async()=>{
+    const {capture}=require('./export-practice-references.cjs');
+    const html='<et-item>Over the <et-select id="place"><select><option value="">Choose</option>'
+        +'<option value="choice7">lake</option><option value="choice0">hill</option></select></et-select>.</et-item>';
+    const known=await capture({html,controllers:{place:{key:0}}});
+    const missing=await capture({html,controllers:{place:{key:[]}}});
+    assert.equal(known.questions.length,0);
+    const [record]=known.bodies[0].course_references;
+    assert.equal(record.answer,'2');
+    assert.deepEqual(missing.questions,[record.question]);
 });

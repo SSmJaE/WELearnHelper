@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { store, useStore } from '@store';
+import type { WeTestPage } from '@src/projects/welearn/pages';
 import type { IQuestionRecord, IRecord } from '@utils/logger';
 import { ConfigPanel, openSettings } from '../Config';
 import { useQuotaReminders } from '../Config/Quota';
@@ -17,6 +18,7 @@ import { Answers, status } from './Answers';
 import { Toast, Tooltip, useDock, type Notice } from './Viewport';
 import { useShellMotion } from './ShellMotion';
 import { targetOf } from './Feedback';
+import { useMailbox } from './Mailbox';
 import Action from './Action';
 import fonts from './fonts.css?raw';
 import panel from './panel.css?raw';
@@ -39,7 +41,14 @@ function Logs({ banners }: { banners: IRecord[] }) {
     </div>)}</>;
 }
 
-export function Assistant() {
+const testViews: Record<WeTestPage, [string, string]> = {
+    classList: ['班级测试列表', '选择已完成的测试，查看是否开放回顾。'],
+    onlineList: ['WeTest 测试列表', '选择已完成的测试，查看是否开放回顾。'],
+    info: ['测试详情', '回顾开放后，可从测试详情查看成绩。'],
+    review: ['试卷回顾', '请在原页面查看已公布的试题和解析。'],
+};
+
+export function Assistant({ testPage }: { testPage?: WeTestPage }) {
     const { visibility, userSettings, logs, queryControl } = useStore();
     const mini = visibility.floating || !visibility.log;
     const root = useRef<HTMLDivElement>(null);
@@ -60,6 +69,7 @@ export function Assistant() {
     const opening = !rows.length;
     const items = logs.filter(r => r.type !== 'question') as IRecord[];
     const content = useBulletins(opening, sheet === 'about', !config && !mini);
+    const inbox = useMailbox(!config && !mini);
     const action = items.find(r => r.action?.length);
     const upload = action?.action?.[0]?.children === '上传答案';
     const banners = items.filter(r => r !== action && message(r));
@@ -155,7 +165,7 @@ export function Assistant() {
                 <div className="head" onPointerDown={e => drag.start(e)}>
                     <h2><Wordmark/></h2>
                     {instruments.map(([name, title, controls]) => <button key={name}
-                        className={'icon instrument' + (name === 'about' && content.unread ? ' unread' : '')}
+                        className={'icon instrument' + (name === 'about' && (content.unread || inbox.unread) ? ' unread' : '')}
                         data-do={name} data-tip={title} aria-label={title} aria-controls={controls}
                         aria-expanded={name === 'about' ? sheet === 'about' || sheet === 'peek' : name === 'settings' ? config : undefined}
                         onMouseEnter={() => {
@@ -169,9 +179,11 @@ export function Assistant() {
                         }}><Instrument name={name}/></button>)}
                 </div>
                 <div className={'sessionArea' + (opening ? ' welcome' : '')}>
-                    {opening && <Opening data={content.front}/>}
-                    {opening && <Logs banners={banners}/>}
-                    {opening && action && <div className="launchRow">
+                    {testPage ? <div className="launchRow" role="status">
+                        <div><strong>{testViews[testPage][0]}</strong><p>{testViews[testPage][1]}</p></div>
+                    </div> : opening && <Opening data={content.front}/>}
+                    {!testPage && opening && <Logs banners={banners}/>}
+                    {!testPage && opening && action && <div className="launchRow">
                         <div><strong>{upload ? '已进入答案解析页' : exam ? '检测到当前位于测试页面' : '已进入课程练习'}</strong>
                             <p>{upload ? '可以把本页的参考答案收录到题库。' : '查询本页答案，悬停查看单题详情。'}</p></div>
                         {action.action?.map((item,i) => <Action key={i} className="primary" {...item}/>)}
@@ -197,7 +209,7 @@ export function Assistant() {
                 onPointerDown={e => drag.start(e,edge)}/>)}
         </aside>
         {sheet && <SideSheet anchor={dock} open={panelState} sheet={sheet} data={content.all} opening={opening} course={course}
-            leave={leave} hold={hold} hidden={config || mini}/>}
+            leave={leave} hold={hold} hidden={config || mini} inbox={inbox}/>}
         <ConfigPanel/>
         {notice && <Toast notice={notice} close={clear} anchor={dock}/>}
         <Tooltip root={root}/>

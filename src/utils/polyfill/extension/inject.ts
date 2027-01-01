@@ -1,4 +1,5 @@
 import isEqual from "lodash/isEqual";
+import { bindFeedback } from "@src/views/V9/FeedbackBridge";
 import { queueEvents, randomId } from '@src/api/telemetry-events';
 
 import { ExtensionMessageCallback, ExtensionMessageType, IExtensionMessage } from "./types";
@@ -33,6 +34,7 @@ function injectJs(source: string) {
         scriptElement.addEventListener('load', () => scriptElement.removeEventListener('welearn-connect', connect), { once: true });
     }
 
+    if (process.env.COMPILE_PLATFORM === 'welearn') bindFeedback(scriptElement);
     parent.documentElement.appendChild(scriptElement);
 
     return scriptElement;

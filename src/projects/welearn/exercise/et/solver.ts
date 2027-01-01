@@ -60,6 +60,7 @@ export async function solveEt(answers: Answer[], signal?: AbortSignal) {
         await sleep(store.userSettings.solveInterval);
         if (signal?.aborted) throw new Error('Exercise run cancelled');
         if (answer.type === 'et-reference') continue;
+        if (answer.unified && !answer.readyToWrite()) { answer.changed = true; unresolved.push(answer); continue; }
         const element = questionFor(answer);
         const text = answer.text?.trim();
         if (!text) { unresolved.push(answer); continue; }

@@ -16,7 +16,7 @@ FILES = ("background.js", "content.js", "icon.png", "index.js", "inject.js",
          "manifest.json", "backend-options.css", "backend-options.html", "backend-options.js")
 BAD = re.compile(rb"(?i)http://(?:47\.100\.166\.53|127\.0\.0\.1|localhost)[/:]|wh_[A-Za-z0-9_-]{43}"
                  rb"|-----BEGIN [A-Z ]*PRIVATE KEY|github_pat_[A-Za-z0-9_]{30,}|gh[pousr]_\w{30,}"
-                 rb"|WELEARN_DEV_TOKEN|/welearn/v2/telemetry|usageSeedV1|sourceMappingURL=data:")
+                 rb"|WELEARN_DEV_TOKEN|usageSeedV1|sourceMappingURL=data:")
 
 
 def check(ok, why):
@@ -32,10 +32,17 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def supports_metrics(version):
+    # Old builds must still exclude the collector. The server has its own independent admission gate.
+    return tuple(int(x) for x in version.split(".")) >= (1, 3, 1)
+
+
 def build(dest, key):
     dest.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, COMPILE_PLATFORM="welearn", WELEARN_API_SERVER=API,
-               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", WELEARN_TELEMETRY="0", NODE_ENV="production")
+               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", WELEARN_UNIFIED="1",
+               WELEARN_TELEMETRY=str(int(supports_metrics(read_json(ROOT / "package.json")["version"]))),
+               WELEARN_TELEMETRY_MODULE="0", NODE_ENV="production")
     def run(*args):
         subprocess.run(["node", *args], cwd=ROOT, check=True, env=env)
     run("node_modules/typescript/bin/tsc")
@@ -60,6 +67,18 @@ def validate(dest, project, key):
                 check(not BAD.search(item.read_bytes()), f"unsafe release content in {item.name}")
     script = js / name
     source = script.read_text(encoding="utf-8")
+    for delivery in (script, ext / "background.js", ext / "index.js", ext / "content.js", ext / "inject.js"):
+        payload = delivery.read_bytes()
+        expected = supports_metrics(version) and delivery in (script, ext / "background.js")
+        for marker in (b"welearn.module.v1:", b"/telemetry/module?revision=", b"ed25519:"):
+            check(marker not in payload, f"unexpected executable module in {delivery.name}")
+        if expected and delivery == script:
+            check(b"function queueEvents(" in payload and not re.search(rb"\bimport\s*\(", payload),
+                  "userscript must contain the event queue and no dynamic imports")
+            check(b"extends Function" not in payload and b"new Function(" not in payload,
+                  "unexpected string compilation in userscript")
+        for marker in (b"/welearn/v2/telemetry", b"telemetryInstallationV1", b"X-WELearn-Policy", b"welearn.public.v1:"):
+            check((marker in payload) == expected, f"unexpected reporting configuration in {delivery.name}")
     notice = (ROOT / "src/views/V9/THIRD-PARTY.txt").read_text(encoding="utf-8").rstrip()
     for text in (source, (ext / "index.js").read_text(encoding="utf-8")):
         check(text.count(notice) == 1, "missing or duplicated notices")
@@ -77,6 +96,9 @@ def validate(dest, project, key):
         check(sorted(found) == sorted(expected), f"wrong @{label}")
     check(not re.search(r"^//\s+@(downloadURL|updateURL|include|resource)\s", header, re.M),
           "update URLs belong to the distribution channel")
+    notices = re.findall(r"^//\s+@antifeature[ \t]+(.+?)\s*$", header, re.M)
+    check(len(notices) == int(supports_metrics(version)) and
+          all(item.startswith("tracking ") and "统计" in item for item in notices), "tracking notice")
     required = re.findall(r"^//\s+@require\s+(.+?)\s*$", header, re.M)
     check(required == [f"https://cdn.jsdelivr.net/npm/{lib}@18.2.0/umd/{lib}.production.min.js"
                        for lib in ("react", "react-dom")], "unexpected dependencies")

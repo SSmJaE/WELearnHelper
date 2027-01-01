@@ -49,3 +49,25 @@ test('refresh coalesces, accepts no data from previous identity and ignores miss
     await legacy.refreshQuota();
     assert.equal(legacy.currentQuota(),undefined);
 });
+
+test('a later, authoritative balance can restore a refunded attempt, a stale read cannot', async()=>{
+    const m = init(async () => ({json:()=>({status:true,data:{...example,sampled_at:now+1}})}));
+    assert.ok(m.acceptQuota({...example,remaining:2},true));
+    assert.equal(m.acceptQuota({...example,sampled_at:now+1},true),false);
+    await m.refreshQuota(false,true);
+    assert.equal(m.currentQuota().remaining,3);
+    assert.equal(m.acceptQuota({...example,remaining:2},true),false);
+    assert.equal(m.currentQuota().remaining,3);
+});
+test('completions during an old quota request share one fresh read', async()=>{
+    let calls=0, done;
+    const m=init(async () => {
+        if (++calls===1) await new Promise(r=>{done=r});
+        return {json:()=>({status:true,data:{...example,sampled_at:now+calls,remaining:calls+1}})};
+    });
+    const current=m.refreshQuota(), a=m.refreshQuota(false,true), b=m.refreshQuota(false,true);
+    done();
+    await Promise.all([current,a,b]);
+    assert.equal(calls,2);
+    assert.equal(m.currentQuota().remaining,3);
+});

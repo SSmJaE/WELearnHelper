@@ -34,7 +34,7 @@ export function clearQuota() {
     listeners.forEach(fn => fn(undefined, false));
 }
 
-export function acceptQuota(data: unknown, charged = false) {
+export function acceptQuota(data: unknown, charged = false, fromBalance = false) {
     const q = data as AiQuota;
     if (!q || !['available','personal','global','disabled'].includes(q.state) ||
         ![q.reset_at, q.sampled_at, q.window_start, q.revision].every(Number.isSafeInteger) ||
@@ -44,19 +44,26 @@ export function acceptQuota(data: unknown, charged = false) {
         if (q.limit === null || q.remaining === null || !Number.isInteger(q.limit) || !Number.isInteger(q.remaining) ||
             q.limit < 0 || q.limit > 100000 || q.remaining < 0 || q.remaining > q.limit) return false;
     }
-    // Simultaneous responses can arrive in reverse order. A policy edit can change
-    // the allowance but ordinary jobs within one revision can only reduce it.
+    // A newly sampled balance can include refunds. A late delivery or a tied
+    // timestamp must never increase the balance within the same policy period.
     if (current && current.reset_at > Date.now() && (current.revision > q.revision ||
         current.revision === q.revision && (current.window_start > q.window_start ||
         current.window_start === q.window_start && (current.sampled_at > q.sampled_at ||
-            (current.remaining ?? Infinity) < (q.remaining ?? Infinity))))) return false;
+            (current.remaining ?? Infinity) < (q.remaining ?? Infinity) &&
+            (!fromBalance || q.sampled_at === current.sampled_at))))) return false;
     current = q;
     listeners.forEach(fn => fn(q, charged));
     return true;
 }
 
-export function refreshQuota(rejected = false) {
-    if (fetching) return fetching;
+export function refreshQuota(rejected = false, settled = false): Promise<void> {
+    if (fetching) {
+        if (!settled) return fetching;
+        const target = generation;
+        // A balance requested before the worker settled can miss the refund.
+        // Concurrent completions wait for that read and share the next request.
+        return fetching.then(() => { if (target === generation) return refreshQuota(); });
+    }
     if (rejected && Date.now() - lastRejectedCheck < 15000) return Promise.resolve();
     if (rejected) lastRejectedCheck = Date.now();
     const epoch = generation, before = current;
@@ -65,7 +72,7 @@ export function refreshQuota(rejected = false) {
             const result = await request.get('/v2/ai/quota');
             const envelope = await result.json() as { status: boolean; data?: AiQuota };
             if (epoch !== generation) return;
-            if (envelope?.status === true && acceptQuota(envelope.data)) return;
+            if (envelope?.status === true && (acceptQuota(envelope.data, false, true) || currentQuota())) return;
         } catch { /* An older service may have no quota endpoint. Lookup remains independent. */ }
         if (epoch === generation && before === current) {
             current = undefined;

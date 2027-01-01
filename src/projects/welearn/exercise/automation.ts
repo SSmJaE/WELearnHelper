@@ -1,18 +1,19 @@
 import type { Answer } from './main';
 import { parseDataSolution } from './dataSolution/parser';
+import { readUnifiedExercise, reportUnified, type PracticeOverlay } from '@api/unified-practice';
 import { solveDataSolution } from './dataSolution/solver';
 import { parseEt, unusedChoiceBlank } from './et/parser';
 import { solveEt, questionFor as resolveEtQuestion } from './et/solver';
 import { parseManifest } from './manifest/parser';
 import { solveManifest } from './manifest/solver';
 import { isManifestCourse, readManifestResource } from './manifest/resource';
-import { visible, pageWindow, ANSWER_OVERLAYS } from './controls';
+import { visible, pageWindow, ANSWER_OVERLAYS, selectValue } from './controls';
 import { acquireActivity, activityBusy } from './activity';
 import { vocabularyPracticeAvailable, runVocabularyPractice } from './wordTest/automation';
 import { prepareWriting, parseWriting, writingSubmissionEvidence, writingContext } from './writing';
 import { submissionRecovery, recoveryOutcome } from './submission-recovery';
 import type { SubmissionRecoveryState } from './submission-recovery';
-import { courseReferences } from './references';
+import { courseReferences, lookupQuestion } from './references';
 import { position, record } from '@api/telemetry';
 import { exercisePage, courseKind, observeAnswers, observeSolved } from './metrics';
 
@@ -21,10 +22,12 @@ export interface ExerciseQuestion {
     type: string;
     context: string;
     courseUrl: string;
+    options?: string[];
+    context_text?: string;
     provenance?: import('../provenance').PageProvenance;
 }
 export interface CourseReference {
-    question: Omit<ExerciseQuestion, 'provenance'> & { options?: string[]; context_text?: string };
+    question: Omit<ExerciseQuestion, 'provenance'>;
     answer: string;
     kind: string;
 }
@@ -152,13 +155,22 @@ export async function waitForCourseReady(signal?: AbortSignal) {
 }
 
 /** Read the current page structure; the course catalog is a hint, not a fixed whitelist. */
-export async function readExercise(signal?: AbortSignal): Promise<{ kind: string; answers: Answer[]; recordingRequired: boolean; upload: ReturnType<typeof inspectUpload> }> {
+export async function readExercise(signal?: AbortSignal, ordinary = false): Promise<{ kind: string; answers: Answer[]; recordingRequired: boolean; upload: ReturnType<typeof inspectUpload> }> {
     if (!['centercourseware.sflep.com', 'appcourse.sflep.com'].includes(location.hostname)) throw new Error('Not a courseware frame');
     await waitForCourseReady(signal);
     const recordingRequired = hasRecordingTask();
     const upload = inspectUpload();
     const writing = parseWriting();
-    if (document.querySelector('[data-solution]') || document.querySelector('.self_assessment') || writing.length) return { kind: 'DATA_SOLUTION', answers: [...parseDataSolution(), ...writing], recordingRequired, upload };
+    let apply: PracticeOverlay | undefined;
+    if (ordinary && !writing.length && !recordingRequired && !upload) {
+        const remote = await readUnifiedExercise(signal, overlay=>{apply=overlay});
+        if (remote) return { ...remote, recordingRequired, upload };
+    }
+    const local = (kind:string, answers:Answer[]) => {
+        apply?.(kind,answers);
+        return {kind,answers,recordingRequired,upload};
+    };
+    if (document.querySelector('[data-solution]') || document.querySelector('.self_assessment') || writing.length) return local('DATA_SOLUTION', [...parseDataSolution(), ...writing]);
     const etSelector = 'et-blank,et-choice,et-tof,et-select,et-matching,et-sort,et-checking';
     const etControls = Array.from(document.querySelectorAll<HTMLElement>(etSelector));
     if (etControls.length) {
@@ -186,10 +198,10 @@ export async function readExercise(signal?: AbortSignal): Promise<{ kind: string
         // actual course control before sending a prompt or waiting for its reply.
         const answers = parsed.map(answer => answer.type === 'et-reference' ? answer
             : { ...answer, etSource: answer.element, element: resolveEtQuestion(answer) });
-        return { kind: 'ET', answers, recordingRequired, upload };
+        return local('ET',answers);
     }
     if (isManifestCourse() && document.querySelector('#divTest .pattern'))
-        return { kind: 'MANIFEST', answers: parseManifest(await readManifestResource(signal)), recordingRequired, upload };
+        return local('MANIFEST',parseManifest(await readManifestResource(signal)));
     return { kind: upload ? 'UPLOAD' : recordingRequired ? 'SPEAKING' : 'NO_QUESTIONS', answers: [], recordingRequired, upload };
 }
 
@@ -619,6 +631,8 @@ function longAnswerContext(element: HTMLElement): string | undefined {
         + (shared ? `\nShared material: ${shared}` : '');
 }
 function questionForAnswer(answer: Answer, page: string): ExerciseQuestion {
+    const structured = lookupQuestion(answer, page);
+    if (structured) return structured;
     return { id: answer.element?.id || `${answer.type}:${answer.index}`, type: answer.type,
         context: answerContext(answer).slice(0, 24000), courseUrl: page };
 }
@@ -721,7 +735,8 @@ export async function runExercisePage(options: RunOptions = {}) {
         let totalFilled = 0;
         let totalTestAnswers = 0;
         for (let screen = 0; ; screen++) {
-            const { kind, answers: parsed, recordingRequired, upload } = await readExercise(options.signal);
+            const { kind, answers: parsed, recordingRequired, upload } = await readExercise(options.signal,
+                !options.testAnswers && !start && !options.startCourseTest);
             const scope = exercisePage();
             if (!options.testAnswers) observeAnswers(scope, courseKind(kind), parsed, screen);
             // Some courses preload all screens; others create new controls after Next.
@@ -729,7 +744,7 @@ export async function runExercisePage(options: RunOptions = {}) {
             const sources = new Map(parsed.map(answer => [answer, answer.text]));
             const answers = parsed.filter(answer => !answer.element || written.get(answer.element) !== answerSignature(answer, answer.text));
             const display = !options.testAnswers && options.display ? options.display(answers, page, options.signal) : undefined;
-            if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest) {
+            if (options.answerProvider?.collect && !options.testAnswers && !start && !options.startCourseTest && answers.some(a=>!a.unified)) {
                 const references = courseReferences(answers, kind, page);
                 if (references.length) {
                     const current = answerPreparationGuard(parsed, page, options.signal);
@@ -758,10 +773,18 @@ export async function runExercisePage(options: RunOptions = {}) {
                     'parse', question.context.trim() ? 'ok' : 'no_prompt', courseKind(kind));
                 if (!question.context.trim()) continue; // Ambiguous parsing must not spend a model request.
                 assertPrepared?.();
-                const result = await requestAnswer(options.answerProvider, question, options.signal,
-                    display && (stage => display(answer, stage)));
+                let source: string | undefined;
+                const result = await requestAnswer(options.answerProvider, question, options.signal, stage => {
+                    if (stage.phase === 'ready') source = stage.source;
+                    display?.(answer, stage);
+                });
                 assertPrepared?.();
-                if (result?.trim()) answer.text = result.trim();
+                if (result?.trim()) {
+                    if (answer.type === 'et-select' && source === 'guest_reference_corroborated') {
+                        const label = question.options?.[Number(result) - 1];
+                        answer.text = label && selectValue(answer.element, label) || '';
+                    } else answer.text = result.trim();
+                }
                 display?.(answer, 'returned');
             }
             check(options.signal);
@@ -771,6 +794,7 @@ export async function runExercisePage(options: RunOptions = {}) {
             check(options.signal);
             if (location.href !== page) throw new Error('Course changed during answer entry');
             if (!options.testAnswers) observeSolved(scope, courseKind(kind), parsed, solved.unresolved, screen, answers);
+            if (!options.testAnswers && answers.some(a=>a.unified)) void reportUnified(answers, solved.unresolved);
             for (const answer of answers) {
                 if (answer.element && !solved.unresolved.includes(answer)) written.set(answer.element, answerSignature(answer, sources.get(answer)!));
                 if (!solved.unresolved.includes(answer)) display?.(answer, 'filled');

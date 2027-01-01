@@ -8,11 +8,13 @@ import { beside, place, useDrag, usePosition } from './Viewport';
 import { sheetIn } from './ShellMotion';
 import { cancelInside, fullMotion, play } from './Motion';
 import { FeedbackForm, type Target } from './Feedback';
+import { MailboxView, type Inbox } from './Mailbox';
 
 export const versionMessage = (message: string) => releaseLine.test(message) || /^(?:扩展已是最新版本|题库服务；AI 输出为候选答案|脚本版本查询异常)/.test(message);
 
-export type Sheet = 'about' | 'peek' | Target;
+export type Sheet = 'about' | 'peek' | 'mail' | Target;
 interface SheetProps {
+    inbox: Inbox;
     anchor: RefObject<HTMLElement>;
     sheet: Sheet;
     open: (what: Sheet | undefined) => void;
@@ -24,11 +26,11 @@ interface SheetProps {
     hidden: boolean;
 }
 
-export function SideSheet({ anchor, sheet, open, course, data, opening, leave, hold, hidden }: SheetProps) {
+export function SideSheet({ anchor, sheet, open, course, data, opening, leave, hold, hidden, inbox }: SheetProps) {
     const ref = useRef<HTMLElement>(null);
     const drag = useDrag(ref);
     const about = sheet === 'about' || sheet === 'peek';
-    const title = about ? '关于与通知' : sheet.order !== undefined ? '反馈这道题' : '反馈助手问题';
+    const title = about ? '关于与通知' : sheet === 'mail' ? '我的反馈' : sheet.order !== undefined ? '反馈这道题' : '反馈助手问题';
     const close = () => open(undefined);
     usePosition(ref, el => {
         const custom = drag.positions.current.expanded;
@@ -68,13 +70,16 @@ export function SideSheet({ anchor, sheet, open, course, data, opening, leave, h
     if (about) body = <About data={data} quit={quit} opening={opening} drag={e => drag.start(e)}>
         <div className="colophon">
             <button onClick={() => open({})}><Icon name="feedback" size={15}/>反馈助手问题</button>
+            <button onClick={() => open('mail')}><Icon name="book" size={15}/>我的反馈
+                {inbox.unread && <i className="mailDot" aria-label="有新回复"/>}</button>
             <button onClick={exportInfo} data-tip="保存助手状态和页面结构，不含题目、作答或账号"><Icon name="arrow" size={15}/>导出排查信息</button>
         </div>
     </About>;
     else body = <>
         <div className="winhead" onPointerDown={e => drag.start(e)}><h2>{title}</h2>{quit}</div>
         <div className="auxbody">
-            <FeedbackForm target={sheet} close={close}/>
+            {sheet === 'mail' ? <MailboxView inbox={inbox} back={() => open('about')} visible={!hidden}/> :
+                <FeedbackForm target={sheet} close={close}/>}
         </div>
     </>;
     return <section className={'surface' + (about ? ' folio' : '') + (sheet === 'peek' ? ' quick' : '')}

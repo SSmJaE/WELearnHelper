@@ -65,7 +65,7 @@ function modules(window, mocks, globals = {}) {
         vm.runInNewContext(compiled.get(file), {
             exports, require: id => load(id, path.dirname(file)), window, document: window.document, location: window.location,
             DOMParser: window.DOMParser, MutationObserver: window.MutationObserver, getComputedStyle: window.getComputedStyle,
-            HTMLInputElement: window.HTMLInputElement, URL, URLSearchParams, AbortController, crypto: require('node:crypto').webcrypto,
+            HTMLInputElement: window.HTMLInputElement, URL, URLSearchParams, AbortController, crypto: require('node:crypto').webcrypto, TextEncoder,
             setTimeout, clearTimeout, ...globals,
         }, { filename: file });
         return exports;
@@ -76,16 +76,23 @@ function modules(window, mocks, globals = {}) {
 async function capture(fixture, options = {}) {
     const { window } = new JSDOM(fixture.html, { url: fixture.page || page });
     const { window: host } = new JSDOM('<iframe id="contentFrame"></iframe>', { url: 'https://welearn.sflep.com/Course/TryCourse.aspx' });
-    const bodies = [], messages = [], reads = [];
+    const bodies = [], messages = [], reads = [], questions = [];
     const clone = value => JSON.parse(JSON.stringify(value));
     const request = { post: async (url, { body }) => {
+        if (url === '/v2/answer/') {
+            const {provenance, ...question} = clone(body.question);
+            questions.push(question);
+            return { json: async () => ({ status: true, data: { status: 'missing' } }) };
+        }
         assert.equal(url, '/collect/');
         bodies.push(clone(body));
         return { json: async () => ({ status: true }) };
     } };
     const solve = async () => ({ filled: 0, unresolved: [] });
     const mocks = {
+        './ai-quota': {},
         '@api/telemetry': { record() {}, position: () => ({}) },
+        '@api/unified-practice': { readUnifiedExercise: async () => undefined },
         '@utils/polyfill/request': { default: request }, '@src/store': { store: { userSettings: {} } },
         '@/src/utils/logger': { default: { debug() {} } }, '@src/utils': {},
         './activity': { acquireActivity: () => () => {}, activityBusy: () => false, navigationPending: () => false },
@@ -130,10 +137,10 @@ async function capture(fixture, options = {}) {
         parent('./course-runner').installCourseRunner();
         load('./course-runner').installCourseRunner();
         const runner = host.WELearnExercise;
-        runner.setAnswerProvider(Object.assign(async () => undefined, { collect: provider.collect }));
+        runner.setAnswerProvider(provider);
         await runner.start({ maxPages: 1, ...options });
         assert.deepEqual(messages, bodies.map(body => body.course_references));
-        return { bodies, reads };
+        return { bodies, reads, questions };
     } finally {
         window.close();
         host.close();
