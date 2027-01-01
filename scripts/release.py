@@ -40,7 +40,9 @@ def supports_metrics(version):
 def build(dest, key):
     dest.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, COMPILE_PLATFORM="welearn", WELEARN_API_SERVER=API,
-               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", WELEARN_TELEMETRY=str(int(supports_metrics(read_json(ROOT / "package.json")["version"]))), NODE_ENV="production")
+               WELEARN_EXTENSION_PUBLIC_KEY=key, WELEARN_DEV_TOKEN="", WELEARN_UNIFIED="1",
+               WELEARN_TELEMETRY=str(int(supports_metrics(read_json(ROOT / "package.json")["version"]))),
+               WELEARN_TELEMETRY_MODULE="0", NODE_ENV="production")
     def run(*args):
         subprocess.run(["node", *args], cwd=ROOT, check=True, env=env)
     run("node_modules/typescript/bin/tsc")
@@ -68,15 +70,11 @@ def validate(dest, project, key):
     for delivery in (script, ext / "background.js", ext / "index.js", ext / "content.js", ext / "inject.js"):
         payload = delivery.read_bytes()
         expected = supports_metrics(version) and delivery in (script, ext / "background.js")
-        dynamic = supports_metrics(version) and delivery == script
-        for marker in (b"welearn.module.v1:", b"/telemetry/module?revision="):
-            check((marker in payload) == dynamic, f"unexpected module delivery in {delivery.name}")
-        if dynamic:
-            pin = (ROOT / "scripts/telemetry-public-key.txt").read_bytes().strip()
-            check(re.fullmatch(rb"[A-Za-z0-9+/]{59}=", pin) and payload.count(b"ed25519:" + pin) == 1,
-                  "missing or mismatched telemetry verification key")
-            check(b"await import(" in payload and b"function queueEvents(" not in payload,
-                  "expected native module loading and a separate event queue")
+        for marker in (b"welearn.module.v1:", b"/telemetry/module?revision=", b"ed25519:"):
+            check(marker not in payload, f"unexpected executable module in {delivery.name}")
+        if expected and delivery == script:
+            check(b"function queueEvents(" in payload and not re.search(rb"\bimport\s*\(", payload),
+                  "userscript must contain the event queue and no dynamic imports")
             check(b"extends Function" not in payload and b"new Function(" not in payload,
                   "unexpected string compilation in userscript")
         for marker in (b"/welearn/v2/telemetry", b"telemetryInstallationV1", b"X-WELearn-Policy", b"welearn.public.v1:"):
@@ -98,6 +96,9 @@ def validate(dest, project, key):
         check(sorted(found) == sorted(expected), f"wrong @{label}")
     check(not re.search(r"^//\s+@(downloadURL|updateURL|include|resource)\s", header, re.M),
           "update URLs belong to the distribution channel")
+    notices = re.findall(r"^//\s+@antifeature[ \t]+(.+?)\s*$", header, re.M)
+    check(len(notices) == int(supports_metrics(version)) and
+          all(item.startswith("tracking ") and "统计" in item for item in notices), "tracking notice")
     required = re.findall(r"^//\s+@require\s+(.+?)\s*$", header, re.M)
     check(required == [f"https://cdn.jsdelivr.net/npm/{lib}@18.2.0/umd/{lib}.production.min.js"
                        for lib in ("react", "react-dom")], "unexpected dependencies")

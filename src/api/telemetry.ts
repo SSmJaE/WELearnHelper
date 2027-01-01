@@ -1,4 +1,4 @@
-import { observations, randomId, validFact, type Fact, type Result } from './telemetry-events';
+import { observations, queueEvents, randomId, validFact, type Fact, type Result } from './telemetry-events';
 import { deferredRecorder, loadModule } from './telemetry-module';
 import { scriptModule, sendScriptReport } from './telemetry-transport';
 
@@ -16,6 +16,11 @@ function createRecorder(): ReturnType<typeof observations> {
     }
     if (enabled && !process.env.CRX) {
         let session: string;
+        // Public channels distribute the audited code with the script. The gateway sends data only.
+        if (process.env.WELEARN_TELEMETRY_MODULE !== '1') {
+            const enqueue = queueEvents(events => sendScriptReport(events, session ||= randomId()));
+            return observations(fact => enqueue(withCourse(fact)));
+        }
         const offer = deferredRecorder(async () => {
             const ctx = await scriptModule();
             if (!ctx) return;

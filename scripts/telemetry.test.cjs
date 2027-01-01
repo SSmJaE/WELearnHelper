@@ -105,7 +105,7 @@ test('anonymous userscript reports use only separate 30-day storage and a fixed 
         await sendScriptReport(events, session);
         now++;
         await sendScriptReport(events, session);
-        assert.deepEqual(Object.keys(values), [policyKey + ':esm1', 'telemetryInstallationV1']);
+        assert.deepEqual(Object.keys(values), [policyKey, 'telemetryInstallationV1']);
         assert.equal(calls.length, 3);
         const bodies = calls.map(call => {
             assert.equal(call.url, api + '/welearn/v2/telemetry');
@@ -775,7 +775,7 @@ test('module selection shares the version call, remains private and respects pol
     ]) {
         const values={telemetryInstallationV1:{id:'00000019'+crypto.randomUUID().slice(8),expires:Date.now()+20000}};
         const calls=[];
-        const client=transport({},{
+        const client=transport({process:{env:{...env,WELEARN_TELEMETRY_MODULE:'1'}}},{
             GM_getValue:k=>values[k], GM_setValue:(k,v)=>{ values[k]=v; },
             GM_xmlhttpRequest:r=>{
                 calls.push(r);
@@ -788,5 +788,33 @@ test('module selection shares the version call, remains private and respects pol
         assert.equal(page.telemetryModule,undefined);
         assert.equal(calls.length,1);
         assert.ok(calls[0].url.endsWith('&module_api=1'));
+    }
+});
+
+test('distributed clients load only data even if the service advertises an executable module', async () => {
+    const values = {}, calls = [];
+    const client = transport({}, {
+        GM_getValue: k => values[k], GM_setValue: (k, v) => { values[k] = v; },
+        GM_xmlhttpRequest: r => {
+            calls.push(r);
+            if (r.method === 'GET') return r.onload({ status: 200, responseHeaders: 'etag: ' + tag,
+                responseText: JSON.stringify({status:true, data:[], telemetry:rule, telemetryModule:5}) });
+            r.onload({ status: 202 });
+        },
+    });
+    await client.publicScriptVersion();
+    assert.equal(await client.scriptModule(), undefined);
+    await client.sendScriptReport(events, session);
+    assert.deepEqual(calls.map(r => r.url), [
+        api + '/welearn/version/?schema=1&version=' + metadata.projects.welearn.version,
+        api + '/welearn/v2/telemetry',
+    ]);
+    assert.equal(Object.hasOwn(values, policyKey + ':esm1'), false);
+    for (const mode of ['', '1']) {
+        const f = fixture({ WELEARN_TELEMETRY_MODULE: mode });
+        const target = {};
+        f.telemetry.record(target, 'view', 'open');
+        f.telemetry.record(target, 'view', 'open');
+        assert.deepEqual(await f.drain(), ['view/open']);
     }
 });

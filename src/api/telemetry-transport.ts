@@ -48,12 +48,12 @@ async function scriptTransport() {
             onerror: reject, onabort: reject, ontimeout: reject,
         } as any);
     });
-    const policy = cache ??= versionCache(api, version, storage, download, true);
+    const policy = cache ??= versionCache(api, version, storage, download, process.env.WELEARN_TELEMETRY_MODULE === '1');
     return { policy, storage, download, GM_xmlhttpRequest };
 }
 
 export async function scriptModule() {
-    if (process.env.CRX || process.env.WELEARN_TELEMETRY !== '1' || !secureBackend(api)) return;
+    if (process.env.CRX || process.env.WELEARN_TELEMETRY !== '1' || process.env.WELEARN_TELEMETRY_MODULE !== '1' || !secureBackend(api)) return;
     const { storage, download, policy } = await scriptTransport();
     const selected = await policy.forModule();
     if (!selected) return;

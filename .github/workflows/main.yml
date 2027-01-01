@@ -28,8 +28,6 @@ jobs:
       - run: pnpm run test:automation
       - run: python3 scripts/test_release_channel.py
       - run: python3 scripts/release.py
-        env:
-          WELEARN_TELEMETRY_PUBLIC_KEY: ${{ vars.WELEARN_TELEMETRY_PUBLIC_KEY }}
       - run: python3 scripts/release.py --verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

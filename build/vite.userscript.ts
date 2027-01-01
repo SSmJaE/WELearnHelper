@@ -16,7 +16,8 @@ dotenv.config(); // load env vars from .env
 // console.log(process.env);
 
 const project = metadata.projects[process.env.COMPILE_PLATFORM as "welearn" | "tsinghua"];
-const moduleTrust = process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn'
+const usage = process.env.WELEARN_TELEMETRY === '1' && process.env.COMPILE_PLATFORM === 'welearn';
+const moduleTrust = usage && process.env.WELEARN_TELEMETRY_MODULE === '1'
     ? createRequire(import.meta.url)(resolve(__dirname, '../scripts/telemetry-module.cjs'))
         .buildTrust(apiServer, process.env.WELEARN_TELEMETRY_PUBLIC_KEY)
     : '';
@@ -49,6 +50,10 @@ export default defineConfig({
                 namespace: project.namespace,
                 match: [...project.matches],
                 description: project.description,
+                antifeature: usage ? [{
+                    // This plugin version concatenates the type and description verbatim.
+                    type: 'tracking', description: ' 统计助手功能使用与故障，含随机安装标识、客户端、课程和单元编号。',
+                }] : [],
                 connect: [apiHostname],
                 homepage: metadata.homepage,
                 "run-at": "document-end",

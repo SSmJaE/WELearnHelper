@@ -21,10 +21,16 @@ python scripts/release.py --verify
 
 ## 用户脚本的统计模块
 
-仅 WELearn 用户脚本在构建时启用 `WELEARN_TELEMETRY=1` 且服务端策略允许时使用。扩展沿用包内实现。现有事件入口保留在主脚本，传给模块的只有临时对象标记、已校验的枚举与数字和批量提交函数。模块负责同一对象的事件去重和排队，主脚本再次校验批次和采样。模块本身应按主脚本同等标准审阅，签名校验不提供运行时隔离。
+### 公开发布包
+
+扩展和用户脚本都随包提供统计逻辑。公开构建固定开启普通练习适配与统计支持，忽略本机设置中的实验开关。只通过 HTTPS 读取版本、统计范围、采样率和停收策略。无有效策略时停报，查询和练习仍可使用。用户脚本在安装前通过 `@antifeature tracking` 声明用途。构建和复验均检查声明、包内队列以及是否混入远程模块加载器，见[脚本规范](https://greasyfork.org/en/help/external-scripts)和[脚本猫服务协议](https://scriptcat.org/zh-CN/terms-of-service)。
+
+### 独立模块的本地测试
+
+仅在隔离测试构建中显式设置 `WELEARN_TELEMETRY_MODULE=1` 测试签名、缓存和失败诊断。此模式的代码不进入公开安装包。仅 WELearn 用户脚本在构建时启用 `WELEARN_TELEMETRY=1` 且服务端策略允许时使用。扩展沿用包内实现。现有事件入口保留在主脚本，传给模块的只有临时对象标记、已校验的枚举与数字和批量提交函数。模块负责同一对象的事件去重和排队，主脚本再次校验批次和采样。模块本身应按主脚本同等标准审阅，签名校验不提供运行时隔离。
 
 - [打包工具](../scripts/telemetry-module.cjs)从 [telemetry-events.ts](../src/api/telemetry-events.ts)生成独立 ES 模块。接口版本为 1，导出 `create(send)`，返回事件记录函数。禁止运行时依赖和外部导入。更新模块不能添加主脚本和服务端尚不支持的事件字段。
-- 正式服务的构建固定使用[统计模块公钥](../scripts/telemetry-public-key.txt)，格式为 Ed25519 SPKI DER 的 Base64。CI 同时读取仓库变量 `WELEARN_TELEMETRY_PUBLIC_KEY`。提供的值与文件不一致时构建失败，未提供时仍用文件。校验发布包时再次检查脚本中的公钥。轮换公钥需要同步更新文件、仓库变量并重新分发主脚本。
+- 对接正式服务地址的实验构建固定使用[统计模块公钥](../scripts/telemetry-public-key.txt)，格式为 Ed25519 SPKI DER 的 Base64。实验构建可读取环境变量 `WELEARN_TELEMETRY_PUBLIC_KEY`。提供的值与文件不一致时构建失败，未提供时仍用文件。轮换实验公钥需要同步更新文件、变量与测试脚本。
 - 离线签名命令为 `node scripts/telemetry-module.cjs --sign 2 0000000002.json`。密钥管理工具经标准输入提供 PEM，输出文件只含模块和签名，控制台只显示公钥。私钥不得进入仓库、CI、前端构建环境或网关。
 - 其他后端可配置独立的公钥，未提供时只接受与源码匹配的第 1 版。用 `node scripts/telemetry-module.cjs --fixed 1 0000000001.json` 从同一份源码和锁定依赖生成。两种模式均拒绝用响应中的公钥或摘要建立信任。
 - [加载器](../src/api/telemetry-module.ts)沿用 GM 存储和原有后端。版本检查每 15 分钟按需刷新，模块版本不变就复用缓存。下载和读取缓存时均校验，然后以 Blob URL 交给原生 `import()`，完成后释放 URL。严格 CSP 或缺少所需的 Web Crypto 能力时本页可跳过统计。已验证但导入失败的新版单独暂存，成功初始化后才替换可用版本。失败的统计不阻塞查题。
