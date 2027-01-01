@@ -4,6 +4,7 @@ import type { Answer } from '@src/projects/welearn/exercise/main';
 import { isManifestCourse, readManifestResource } from '@src/projects/welearn/exercise/manifest/resource';
 import { collectNativeComponents, diffStructure, exportStructure, hasUnknownComponent, runtimeReferences, sanitizeEtXml, serializeCourse } from './unified-capture';
 import { practiceEvents } from './unified-events';
+import { freezeCourse } from './unified-page';
 
 export { collectNativeComponents, diffStructure, exportStructure, hasUnknownComponent, sanitizeEtXml };
 export const UNIFIED_BUILD_ENABLED = process.env.WELEARN_UNIFIED === '1';
@@ -18,7 +19,7 @@ type Status = 'readback_ok' | 'readback_failed' | 'unbound' | 'changed' | 'displ
 type Issue = 'new_layout' | 'unknown_layout' | 'unbound' | 'readback_failed' | 'missing_items' | 'missing_material' | 'unknown_type';
 type Mode = 'off' | 'shadow' | 'active';
 interface Reply { protocol: 1; mode: Mode; render: string; revision: string; sample: boolean }
-interface Plan extends Reply { want: Resource[]; ttl: number; diagnostics?: boolean }
+interface Plan extends Reply { want: Resource[]; ttl: number; diagnostics?: boolean; page_archive?: number }
 interface Slot { key: string; control: string; answer: string[]; options: string[]; status: string; source?: string }
 interface Question { kind: string; slots: Slot[]; prompt: string; options: string[] }
 interface Result extends Reply { questions: Question[]; issues: Issue[]; receipt: string }
@@ -58,7 +59,8 @@ export async function currentContext(href = location.href) {
     };
     requireState(!/\/(?:test|exam|schooltest|assessment)(?:\/|\.|$)/i.test(url.pathname + '/' + fragment));
     requireState(![...url.searchParams.keys(), ...params.keys()].some(k=>/^(?:testid|sttid|schooltestid|sheetid)$/i.test(k)));
-    const course = pick(['cid','courseid']) || id(url.pathname.split('/')[1]);
+    const folder = url.pathname.split('/')[1];
+    const course = pick(['cid','courseid']) || id(folder) || (folder ? await digest(JSON.stringify([url.hostname,folder])) : '');
     const node = pick(['scoid','sco']);
     const page = await digest(JSON.stringify([url.hostname,url.pathname,fragment,pick(['page']),pick(['itemid']),pick(['unit']),pick(['lesson'])]));
     return {scene:'practice',phase:'page',course,node,page,paper:'',part:''};
@@ -94,7 +96,7 @@ async function environment(root: ParentNode, sequence: number, available: Resour
     return {version:metadata.projects.welearn.version,frame:window.top === window?'top':'embedded',children,navigation:Math.min(100000,sequence),assets,missing,events:events.events,limited:events.limited};
 }
 
-async function post<T>(route: 'plan'|'parse'|'sample'|'result', body: unknown): Promise<T> {
+async function post<T>(route: 'plan'|'parse'|'sample'|'result'|'page', body: unknown): Promise<T> {
     requireState(bytes(body) <= 2_000_000);
     const response = await request.post<T>('/v2/unified/'+route+'/', {body});
     const value = await response.json();
@@ -137,7 +139,7 @@ export async function discoverUnifiedPage(root: ParentNode = document, signal?: 
     const href=location.href;
     if (href !== lastStructureHref) resetTrace();
     const fields=collectNativeComponents(root);
-    if (!fields.length && !root.querySelector('[data-controltype],et-item,.question,.cloze,[role="radiogroup"],[data-question]') && !hasUnknownComponent(root)) return;
+    if (!fields.length && !root.querySelector('[data-controltype],et-item,.question,.cloze,[role="radiogroup"],[data-question],.exercise,[data-exercise],[data-task],main canvas,main [role=button]') && !hasUnknownComponent(root)) return;
     const values=fields.map(unchangedValue);
     const html=serializeCourse(root,fields);
     const structure=exportStructure(root,fields);
@@ -190,7 +192,8 @@ export async function discoverUnifiedPage(root: ParentNode = document, signal?: 
         catch { /* The server can still diagnose a missing resource from the DOM. */ }
     }
     guard();
-    const input={...base,revision:plan.revision,resources,...(structureTrace ? {structure:structureTrace} : {})};
+    const recordPage=collecting && plan.page_archive===1 && root===document;
+    const input={...base,revision:plan.revision,resources,...(structureTrace ? {structure:structureTrace} : {}),...(recordPage?{capture:1}:{})};
     const parsed=await post<Result>('parse',input).finally(guard);
     guard();
     requireState(matches(parsed,render) && parsed.revision===plan.revision && parsed.mode===plan.mode);
@@ -198,10 +201,16 @@ export async function discoverUnifiedPage(root: ParentNode = document, signal?: 
     let sampled=false;
     async function sample(reason: Issue) {
         if(sampled || !parsed.receipt || !interactionTrace) return;
+        let upload: ReturnType<typeof freezeCourse>;
+        // Keep a detached pre-fill copy. Static files are read only after the server accepts this exact sample.
+        if(recordPage)try {upload=freezeCourse()} catch { /* Parsing and minimal diagnostics remain available. */ }
         const env=await environment(root,sequence,available,interactionTrace);
         if(sampled || signal?.aborted || sequence!==navigation || href!==location.href) return;
         sampled=true;
-        await post('sample',{...input,receipt:parsed.receipt,reason,environment:env});
+        const stored=await post<{stored?:boolean;page_archive?:number}>('sample',{...input,receipt:parsed.receipt,reason,environment:env});
+        if(upload && stored.stored && stored.page_archive===1 && !signal?.aborted && href===location.href) {
+            void upload({render,receipt:parsed.receipt,signal,put:packet=>post('page',packet)}).catch(()=>undefined);
+        }
     }
     if(parsed.sample) await sample(parsed.issues[0] || 'new_layout').catch(()=>undefined);
     guard();

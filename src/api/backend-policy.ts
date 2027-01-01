@@ -19,7 +19,7 @@ export function isFeedbackPost(route: string, method: string) {
 }
 
 export function isPracticePost(route: string, method: string) {
-    return method === 'POST' && /^\/v2\/unified\/(?:plan|parse|sample|result)\/?$/.test(route);
+    return method === 'POST' && /^\/v2\/unified\/(?:plan|parse|sample|page|result)\/?$/.test(route);
 }
 
 // Installation quota only. Do not link this value to analytics, accounts or hardware.

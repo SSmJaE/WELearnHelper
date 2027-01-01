@@ -30,6 +30,7 @@ add('../controls',prefix+'controls');
 js+="modules['@src/projects/welearn/exercise/controls']=modules['../controls'];";
 add('./unified-capture','api/unified-capture');
 add('./unified-events','api/unified-events');
+add('./unified-page','api/unified-page');
 add('practice','api/unified-practice');
 add('data',prefix+'dataSolution/solver');
 add('et',prefix+'et/solver');
