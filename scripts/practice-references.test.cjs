@@ -81,7 +81,7 @@ test('learner values, missing or ambiguous publisher keys and stale bindings nev
 test('ordinary references exclude sensitive context, non-practice routes and test mode without extra reads', async () => {
     for (const url of [page.replace('unit', 'exam'), page.replace('lesson', '%71uiz'), page + '&testId=123',
         page.replace('lesson', 'assessment'), page.replace('lesson', 'paper'), page.replace('lesson', 'profile')]) {
-        assert.deepEqual(await capture({ ...data, page: url }), { bodies: [], reads: [] });
+        assert.deepEqual(await capture({ ...data, page: url }), { bodies: [], reads: [], questions: [] });
     }
     for (const value of ['student_id:PRIVATE', 'PRIVATE@example.invalid', 'token=PRIVATE', 'x'.repeat(24001)]) {
         assert.deepEqual((await capture({ html: data.html.replace('The train leaves before noon.', value) })).bodies, []);

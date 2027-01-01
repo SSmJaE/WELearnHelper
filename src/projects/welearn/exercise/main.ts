@@ -24,7 +24,7 @@ import { waitForCourseReady, fillSingleAnswer, hasRecordingTask, inspectUpload, 
 import { acquireActivity } from './activity';
 import { enabled, position, record, cause } from '@api/telemetry';
 import { exercisePage, observeAnswers, observeSolved, readback } from './metrics';
-import { UNIFIED_BUILD_ENABLED, readUnifiedExercise, reportUnified } from '@api/unified-practice';
+import { UNIFIED_BUILD_ENABLED, readUnifiedExercise, reportUnified, type PracticeOverlay } from '@api/unified-practice';
 
 export async function initialCourseCatalog() {
     const catalog = await WELearnAPI.getCourseCatalog();
@@ -153,11 +153,13 @@ async function determineCurrentCourseType(iframeUrl: string, signal: AbortSignal
     let answerUrl = `https://centercourseware.sflep.com/${courseInfo}/data${identifier}.html`;
     let dom: Document;
     let answers: Answer[] = [];
+    let apply: PracticeOverlay | undefined;
 
     let kind: 'ET' | 'DATA_SOLUTION' | 'MANIFEST' | undefined;
     let filled: Answer[] = [];
     const scope = exercisePage();
     const parsed = () => {
+        if (kind) apply?.(kind,answers);
         progress.stage = undefined;
         if (!enabled || !current()) return;
         observeAnswers(scope, kind || 'unknown', answers);
@@ -181,7 +183,8 @@ async function determineCurrentCourseType(iframeUrl: string, signal: AbortSignal
         record(scope, 'auto', result.unresolved.length ? 'partial' : 'filled', kind, result.filled);
     };
 
-    const remote = UNIFIED_BUILD_ENABLED && !hasRecordingTask() && !inspectUpload() ? await readUnifiedExercise(signal) : undefined;
+    const remote = UNIFIED_BUILD_ENABLED && !hasRecordingTask() && !inspectUpload()
+        ? await readUnifiedExercise(signal, overlay=>{apply=overlay}) : undefined;
     if (!current()) return;
     if (remote) {
         ({kind, answers} = remote);

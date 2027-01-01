@@ -11,6 +11,12 @@ python scripts/release.py --verify
 
 开发时使用 `pnpm run dev`。可通过 `WELEARN_API_SERVER` 指定本地题库。正式包固定使用 HTTPS，不能带开发令牌。生成新版本时同时修改 `metadata.json` 和 `package.json`。扩展的 `version` 必须高于上一版和所有已分发的测试版，`version_name` 和用户脚本的 `@version` 保持相同。
 
+## 普通练习回归
+
+用 `node --test --test-concurrency=1 scripts/backend-answers.test.cjs scripts/unified-practice.test.cjs` 检查原生参考、缺答案查询和页面回填。两次解析同一道题时，题干空位、共用材料、可见选项及内容路由应一致。选项换序后按显示内容重新定位，下拉框还要核对当前 `choiceN`。跨页、控件替换、答案冲突或已填写时须保留现场。
+
+旧接口只对当前标签页内、脱敏后完全相同的收录批次合并请求。整批确认后保留摘要 5 分钟，最多 128 条。失败或收录数不完整不记为成功。查询不使用该缓存。统一练习协议仍按当前页重新判定，部分命中只回填全部空位都已核实的题。
+
 ## 本地打包
 
 打包命令使用本地依赖，目标目录必须尚不存在。需要保留上一版时，可以执行 `python scripts/release.py release-next`，再运行 `python scripts/release.py --verify release-next`。默认输出目录为 `release/`。

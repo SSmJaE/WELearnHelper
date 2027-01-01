@@ -27,6 +27,8 @@ function add(id, file) {
     js+='\n((exports)=>{'+body+'\n})(modules['+JSON.stringify(id)+']={});\n';
 }
 add('../controls',prefix+'controls');
+add('@src/projects/welearn/provenance','projects/welearn/provenance');
+js+="window.receiveHost=modules['@src/projects/welearn/provenance'].receiveHostProvenance;";
 js+="modules['@src/projects/welearn/exercise/controls']=modules['../controls'];";
 add('./unified-capture','api/unified-capture');
 add('./unified-events','api/unified-events');
